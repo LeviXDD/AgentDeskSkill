@@ -1,6 +1,8 @@
 {
   "schema_version": "agentdesk.release-manifest/v1",
-  "skill_release": "0.2.1-dev",
+  "skill_release": "0.3.0-dev",
+  "default_protocol": "agentdesk.protocol/v3",
+  "project_formats": {"v3": ".agentdesk/project.json", "v2": "docs/pm/AGENTDESK.lock.json"},
   "release_status": "development",
   "source_commit": null,
   "bundle_sha256": null,

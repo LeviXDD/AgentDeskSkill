@@ -166,7 +166,7 @@ DoR 未满足时只能保持 Draft/Blocked，不得靠“角色先做起来再�
 2. 比对消息与任务卡的 revision、`task_card_commit`、`base_commit` 和 allowed paths。
 3. 验证 worktree 唯一、干净、可写，HEAD 等于 `base_commit`；当前 worker route 为 `verified`。
 4. 读取委派的 PM `source_thread_id`，与 verified PM route 核对。任一字段陈旧、冲突或 callback route 不一致时停止，不自行猜测最新版或另找 PM 任务。
-5. 确认实际 primary executor 与派发模型快照一致；不得把实质工作暗中委派给更弱或未记录的 subagent。
+5. 确认实际 primary executor 与派发模型快照一致，不得把实质工作暗中委派给更弱或未记录的 subagent。核验通过后，向 PM 明确确认接单并携带 `task_id + revision + attempt + dispatch_id`。
 
 ### 6.2 执行
 
@@ -187,7 +187,7 @@ DoR 未满足时只能保持 Draft/Blocked，不得靠“角色先做起来再�
 6. transport/PM 收到后，写入以同一 `callback_id` 为键、`status: received` 的 callback receipt。回调重试复用同一 ID、payload 和目标；不得为了“确保收到”新建交付事实。
 7. receipt 未确认时不得宣称 Worker 生命周期完整；保留 durable commits/report 并报告 callback 失败，等待 PM/heartbeat 按 F05 恢复。
 8. report 的 `executor_model` 逐字段复制派发 `model_selection`；provider 支持时记录移动 alias 解析出的稳定 model revision。
-9. callback receipt 入账后运行 `validate_runtime.py --project <repo> --role-id <role-id> --check-active`；失败时保持待恢复，不把 final answer 当作通过。
+9. 回调入账后由 PM 在控制面工作区检查该岗位，或直接执行包含此项的全局校验，见[运行时适配器第 5 节](codex-runtime-adapter.md#5-worker-主动回调)。失败时保持待恢复。
 
 在 `DELIVERY_SUBMITTED` 之前，角色可在同一 attempt 内自修并以新的 `implementation_commit` 交付；进入 `ReviewReady` 后审查对象被冻结。只要 PM 已产生 `DELIVERY_RETURNED`，旧 attempt 就永久关闭，返工必须由 PM 以同一 revision 的新 attempt 和新 `dispatch_id` 重新派发。
 

@@ -10,10 +10,12 @@ files are JSON-compatible YAML so this script remains dependency-free.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
 import sys
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -319,6 +321,18 @@ def _load_receipts(project: Path, reporter: Reporter) -> dict[str, Any]:
     return data
 
 
+@lru_cache(maxsize=1)
+def _project_reader() -> Any:
+    """Use the bundled Git and frontmatter readers, even under python -I."""
+    path = Path(__file__).resolve().with_name("validate_project.py")
+    spec = importlib.util.spec_from_file_location("agentdesk_project_reader", path)
+    if spec is None or spec.loader is None:
+        raise ImportError("missing project validator")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _report_callback_id(
     project: Path,
     task: dict[str, Any],
@@ -326,34 +340,40 @@ def _report_callback_id(
     reporter: Reporter,
 ) -> str | None:
     report_path = task.get("report_path")
-    if not isinstance(report_path, str) or not report_path.strip():
-        reporter.error(f"{context} review_ready task must define report_path")
+    commit = task.get("report_commit")
+    if not isinstance(report_path, str) or not re.fullmatch(
+        r"docs/pm/reports/TC-[0-9]{3,}-r[0-9]+-a[0-9]+\.md", report_path
+    ):
+        reporter.error(f"{context} review_ready task requires a canonical report_path")
         return None
-    relative = Path(report_path)
-    if relative.is_absolute() or ".." in relative.parts:
-        reporter.error(f"{context} report_path must stay inside the project")
-        return None
-    path = project / relative
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError as exc:
-        reporter.error(f"{context} cannot read delivery report for callback identity: {exc}")
+        reader = _project_reader()
+        if not isinstance(commit, str) or not reader.SHA_RE.fullmatch(commit):
+            reporter.error(f"{context} review_ready task requires an immutable report_commit")
+            return None
+        if not reader._git_commit_exists(project, commit) or not reader._git_blob_exists(
+            project, commit, report_path
+        ):
+            reporter.error(f"{context} missing regular report in report_commit")
+            return None
+        content = reader._git_read_blob(project, commit, report_path)
+    except (ImportError, OSError, UnicodeError) as exc:
+        reporter.error(f"{context} cannot read committed delivery report: {exc}")
         return None
-    if not lines or lines[0].strip() != "---":
-        reporter.error(f"{context} delivery report must start with YAML frontmatter")
+    if content is None:
+        reporter.error(f"{context} cannot read report from report_commit")
         return None
-    for line in lines[1:]:
-        if line.strip() == "---":
-            break
-        if line.startswith("callback_id:"):
-            value = line.split(":", 1)[1].strip()
-            if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
-                value = value[1:-1]
-            if _non_placeholder(value) and value.lower() not in {"null", "none", "~"}:
-                return value
-            break
-    reporter.error(f"{context} delivery report must declare a non-empty callback_id")
-    return None
+    header = reader._frontmatter_scalars_from_text(content, context, reporter)
+    if header is None:
+        return None
+    if header.get("dispatch_id") != task["current_dispatch"]["dispatch_id"]:
+        reporter.error(f"{context} committed report belongs to another dispatch")
+        return None
+    value = header.get("callback_id")
+    if not _non_placeholder(value) or value.lower() in {"null", "none", "~"}:
+        reporter.error(f"{context} delivery report must declare a non-empty callback_id")
+        return None
+    return value
 
 
 def _matching_callback(
@@ -380,7 +400,7 @@ def _matching_callback(
 def _validate_active_tasks(
     project: Path,
     roles: dict[str, Role],
-    routes: dict[str, Any],
+    selected_role_ids: set[str] | None,
     thread_ids: dict[str, str],
     receipts: dict[str, Any],
     reporter: Reporter,
@@ -408,7 +428,6 @@ def _validate_active_tasks(
     for index, task in enumerate(tasks):
         if not isinstance(task, dict) or task.get("state") not in ACTIVE_TASK_STATES:
             continue
-        active_count += 1
         context = f"tasks[{index}]({task.get('task_id')})"
         dispatch = task.get("current_dispatch")
         if not isinstance(dispatch, dict):
@@ -416,12 +435,18 @@ def _validate_active_tasks(
             continue
         dispatch_id = dispatch.get("dispatch_id")
         role_id = dispatch.get("role_id")
+        if not isinstance(role_id, str) or role_id not in roles:
+            reporter.error(f"{context} references unregistered role_id {role_id!r}")
+            continue
+        # Filter by the requested roles, never by the subset of routes that
+        # happened to validate. A broken selected route must fail closed.
+        if selected_role_ids is not None and role_id not in selected_role_ids:
+            continue
+        active_count += 1
         if not isinstance(dispatch_id, str) or not dispatch_id:
             reporter.error(f"{context} current_dispatch.dispatch_id is missing")
             continue
-        if role_id not in roles:
-            reporter.error(f"{context} references unregistered role_id {role_id!r}")
-            continue
+        starting_errors = reporter.errors
         if role_id not in thread_ids:
             reporter.error(f"{context} has no verified live route for role {role_id}")
         receipt = dispatch_receipts.get(dispatch_id)
@@ -444,14 +469,16 @@ def _validate_active_tasks(
             reporter.error(f"{context} dispatch receipt targets the wrong thread")
         status = receipt.get("status")
         task_state = task.get("state")
-        if task_state == "dispatched" and status not in DISPATCH_SENT_STATES:
+        if task_state == "dispatched" and (
+            not isinstance(status, str) or status not in DISPATCH_SENT_STATES
+        ):
             reporter.error(f"{context} dispatched state requires a sent transport receipt")
         if task_state in {"in_progress", "review_ready"} and status != "acknowledged":
             reporter.error(f"{context} {task_state} requires an acknowledged dispatch receipt")
-        if task_state in {"in_progress", "review_ready"} and not _non_placeholder(
-            receipt.get("acknowledged_at")
-        ):
+        if status == "acknowledged" and not _non_placeholder(receipt.get("acknowledged_at")):
             reporter.error(f"{context} acknowledged dispatch requires acknowledged_at")
+        if status == "sent" and receipt.get("acknowledged_at") is not None:
+            reporter.error(f"{context} sent receipt cannot claim an acknowledged_at time")
         if task_state == "review_ready":
             expected_callback_id = _report_callback_id(project, task, context, reporter)
             callback = None
@@ -480,10 +507,11 @@ def _validate_active_tasks(
                     reporter.error(f"{context} callback receipt must include provider_receipt")
                 if not _non_placeholder(callback_receipt.get("received_at")):
                     reporter.error(f"{context} callback receipt must include received_at")
-                reporter.passed(f"{context} callback {callback[0]} was received by PM")
-        if status in DISPATCH_SENT_STATES:
+                if reporter.errors == starting_errors and pm_thread is not None:
+                    reporter.passed(f"{context} matched received callback receipt {callback_id}")
+        if reporter.errors == starting_errors and pm_thread is not None:
             reporter.passed(f"{context} has runtime dispatch status {status}")
-    reporter.passed(f"checked live closure for {active_count} active task(s)")
+    print(f"CHECKED {active_count} active task(s) in requested scope")
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -498,7 +526,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--role-id",
         action="append",
         dest="role_ids",
-        help="Validate a specific role plus PM; may be repeated",
+        help="Validate selected roles and their active tasks, plus the PM route; may be repeated",
     )
     parser.add_argument(
         "--check-active",
@@ -517,11 +545,11 @@ def main(argv: list[str] | None = None) -> int:
         return reporter.finish()
     roles = _load_roles(project, reporter)
     selected = set(args.role_ids) if args.role_ids else None
-    routes, thread_ids = _validate_routes(project, roles, selected, reporter)
+    _, thread_ids = _validate_routes(project, roles, selected, reporter)
     receipts: dict[str, Any] = {}
     if args.check_active:
         receipts = _load_receipts(project, reporter)
-        _validate_active_tasks(project, roles, routes, thread_ids, receipts, reporter)
+        _validate_active_tasks(project, roles, selected, thread_ids, receipts, reporter)
     return reporter.finish()
 
 

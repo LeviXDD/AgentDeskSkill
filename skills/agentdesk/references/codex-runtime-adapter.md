@@ -89,7 +89,7 @@
       "source_thread_id": "<real-pm-thread-id>",
       "destination_thread_id": "<real-worker-thread-id>",
       "status": "sent",
-      "provider_receipt": "<provider-result-or-null>",
+      "provider_receipt": "<nonempty-provider-result>",
       "sent_at": "2026-07-13T08:05:00Z",
       "acknowledged_at": null
     }
@@ -103,7 +103,7 @@
       "source_thread_id": "<real-worker-thread-id>",
       "destination_thread_id": "<real-pm-thread-id>",
       "status": "received",
-      "provider_receipt": "<provider-result-or-null>",
+      "provider_receipt": "<nonempty-provider-result>",
       "received_at": "2026-07-13T08:10:00Z"
     }
   }
@@ -177,8 +177,8 @@ explicit user authorization
 3. 从 verified route 读取目标 `thread_id`，把不可变 outbox payload 与本次运行时 PM `source_thread_id` 组装为自包含派卡消息。`source_thread_id` 只进运行时消息，不写 Git。
 4. 调用 `send_message_to_thread(destination_thread_id, dispatch_message)`。禁止只在 PM 当前任务里打印消息或让用户手动复制后声称已派发。
 5. 将工具返回的 provider result、源/目标 task ID 和发送时间写入 `dispatch_receipts[dispatch_id]`，初始状态为 `sent`。调用失败时不写成功 receipt，也不得迁移到 `InProgress`。
-6. 用 `read_thread(destination_thread_id)` 验证消息可见，或等待 Worker 返回匹配四元组的 ack；随后才由 PM 以普通状态迁移记录 `DISPATCH_ACKNOWLEDGED`。receipt 证明 transport，ack 证明 Worker 接单；二者都不等于完成。
-7. 对活动任务运行 runtime strict；失败则停止推进并进入恢复：
+6. 收到 Worker 明确回复的 `task_id + revision + attempt + dispatch_id` 后，PM 核对来源与四元组，填写 `acknowledged_at` 并记录 `DISPATCH_ACKNOWLEDGED`。仅投递可见或观察到工作活动时仍保持 `Dispatched`，保留证据供恢复。
+7. 按岗检查 PM 和所选岗位的路由，以及这些岗位的活动任务。失败时暂停有关派发并对账。项目最终校验覆盖全部活动岗位：
 
    ```bash
    python3 -I <skill-dir>/scripts/validate_runtime.py --project <repo> --role-id <role-id> --check-active
@@ -198,14 +198,13 @@ Worker 完成或受阻时必须在结束自身任务前执行：
 
 PM 收到 callback 后按 `callback_id + dispatch_id + attempt + revision` 去重、入 inbox、读取 Git 证据并验收。callback 只负责唤醒 PM，不是验收结论。
 
-入账 callback receipt 后再次运行 `validate_runtime.py --project <repo> --role-id <role-id> --check-active`。本地闭环最终校验必须让仓库 strict 与 runtime strict 同时通过：
+回调入账后，PM 用 `validate_runtime.py --project <repo> --role-id <role-id> --check-active` 核对该岗位。待验收任务的回调 ID 必须取自 `report_commit` 中的报告。若立即执行最终校验，直接使用下方命令。
 
 ```bash
-python3 -I <skill-dir>/scripts/validate_runtime.py --project <repo> --check-active
 python3 -I <skill-dir>/scripts/validate_project.py --project <repo> --require-runtime
 ```
 
-第一个命令检查刚由 `read_thread` / `list_threads` 核验并落盘的 route attestation 与 receipts；它不能替代当次真实工具读取。第二个命令在仓库协议验证后强制运行时门槛。任一失败都不能宣称 Standard / Automated 闭环成立。
+此命令完成仓库严格校验后，内部调用一次全局 `validate_runtime.py --check-active`，检查已落盘的路由与回执。两项均通过且现场 `read_thread` / `list_threads` 核验成功后，才可按第 8 节判断闭环。
 
 ## 6. 消息模板
 
@@ -233,7 +232,7 @@ branch/worktree：<branch> / <runtime-worktree>
 report：<report_path>
 model_selection：<exact-nine-field-snapshot>
 
-请先核对当前真实任务标题、worktree HEAD、四元组和模型快照；不一致立即回报。
+请先核对当前真实任务标题、worktree HEAD、四元组和模型快照。不一致立即回报，核对通过后明确回复接单及四元组。
 完成时先发布 implementation/report 两个提交，再主动向上述 source_thread_id 发送【回报】；仅在本任务输出最终答复不算回调。
 ```
 
@@ -271,11 +270,10 @@ blocked_reason：<none-or-reason>
 - [ ] 每个真实任务 `actual_title` 与 `<role_no> . <role_name>` 完全相等。
 - [ ] 新可见任务均有明确用户授权；没有用“开始开发”推定授权。
 - [ ] PM callback route、Worker route、host 和独立 worktree 均为 `verified`。
-- [ ] 派发通过 `send_message_to_thread` 真实发送，并有匹配 `dispatch_receipt`。
+- [ ] 派发通过 `send_message_to_thread` 真实发送，并有匹配 `dispatch_receipt`。进入执行前收到 Worker 的明确接单确认。
 - [ ] Worker 通过 `send_message_to_thread` 主动回调 delegation source，并有匹配 `callback_receipt`。
 - [ ] 回调目标与 verified PM route 一致，用户没有充当消息中转站。
 - [ ] heartbeat 仅处理丢失/失败通知，没有替代主动 callback。
-- [ ] `validate_runtime.py --project <repo> --check-active` 通过。
 - [ ] `validate_project.py --project <repo> --require-runtime` 通过；仓库 strict 与 runtime strict 双通过。
 
 任一项为“否”，应明确报告具体缺口并保持 Lite/Blocked/Recover 状态；不得用 `55 pass / 0 error`、outbox 文件存在或 report 已提交来替代真实闭环证明。

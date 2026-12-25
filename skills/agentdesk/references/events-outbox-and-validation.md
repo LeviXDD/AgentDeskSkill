@@ -215,7 +215,7 @@ route key 使用 `role_id`。每个条目必须逐字段存在；`status` 只允
       "source_thread_id": "<real-pm-thread-id>",
       "destination_thread_id": "<real-worker-thread-id>",
       "status": "sent",
-      "provider_receipt": "<provider-result-or-null>",
+      "provider_receipt": "<nonempty-provider-result>",
       "sent_at": "2026-07-12T06:05:00Z",
       "acknowledged_at": null
     }
@@ -229,14 +229,14 @@ route key 使用 `role_id`。每个条目必须逐字段存在；`status` 只允
       "source_thread_id": "<real-worker-thread-id>",
       "destination_thread_id": "<real-pm-thread-id>",
       "status": "received",
-      "provider_receipt": "<provider-result-or-null>",
+      "provider_receipt": "<nonempty-provider-result>",
       "received_at": "2026-07-12T06:10:00Z"
     }
   }
 }
 ```
 
-两个映射分别以 `dispatch_id` 和 `callback_id` 为键。Dispatch receipt 必须恰有 `message_id`、`dispatch_id`、`role_id`、`source_thread_id`、`destination_thread_id`、`status`、`provider_receipt`、`sent_at`、`acknowledged_at`；状态仅为 `sent` 或 `acknowledged`。Callback receipt 必须恰有 `callback_id`、`dispatch_id`、`source_role_id`、`destination_role_id`、`source_thread_id`、`destination_thread_id`、`status: received`、`provider_receipt`、`received_at`。失败发送不是 receipt，不能伪装成成功条目。transport 重试复用原键和业务 payload。callback 目标优先使用 Worker 收到派卡时的 delegation `source_thread_id`，并且必须与 verified PM route 相同。完整 Codex 操作顺序见 [Codex 任务运行时适配器](codex-runtime-adapter.md)。
+两个映射分别以 `dispatch_id` 和 `callback_id` 为键。Dispatch receipt 必须恰有 `message_id`、`dispatch_id`、`role_id`、`source_thread_id`、`destination_thread_id`、`status`、`provider_receipt`、`sent_at`、`acknowledged_at`；状态仅为 `sent` 或 `acknowledged`。Callback receipt 必须恰有 `callback_id`、`dispatch_id`、`source_role_id`、`destination_role_id`、`source_thread_id`、`destination_thread_id`、`status: received`、`provider_receipt`、`received_at`。两类 `provider_receipt` 均须为非空真实返回值。发送失败不能记为成功。transport 重试复用原键和业务 payload。callback 目标优先使用 Worker 收到派卡时的 delegation `source_thread_id`，并且必须与 verified PM route 相同。完整 Codex 操作顺序见 [Codex 任务运行时适配器](codex-runtime-adapter.md)。
 
 `.agentdesk/runtime/pm-lease.yaml`（Standard / Automated 的本机租约镜像）：
 

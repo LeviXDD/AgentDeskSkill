@@ -22,6 +22,7 @@ SCRIPT_NAMES = (
     "validate_consultations.py",
     "validate_project.py",
     "validate_runtime.py",
+    "v3.py",
 )
 
 
@@ -93,7 +94,8 @@ class ReleaseSmokeTests(unittest.TestCase):
         source_manifest = json.loads(
             (SKILL_ROOT / "release-manifest.json").read_text(encoding="utf-8")
         )
-        self.assertEqual("0.2.1-dev", source_manifest["skill_release"])
+        self.assertEqual("0.3.0-dev", source_manifest["skill_release"])
+        self.assertEqual("agentdesk.protocol/v3", source_manifest["default_protocol"])
         self.assertEqual("development", source_manifest["release_status"])
         self.assertIsNone(source_manifest["source_commit"])
         self.assertIsNone(source_manifest["bundle_sha256"])
@@ -167,6 +169,9 @@ class ReleaseSmokeTests(unittest.TestCase):
             "scripts/validate_consultations.py",
             "scripts/validate_project.py",
             "scripts/validate_runtime.py",
+            "scripts/v3.py",
+            "scripts/v3_git.py",
+            "scripts/v3_runtime.py",
             "references/consultation-protocol.md",
             "references/initialization-and-adoption.md",
             "references/versioning-and-upgrades.md",
@@ -197,6 +202,8 @@ class ReleaseSmokeTests(unittest.TestCase):
         documents = (
             SKILL_ROOT / "SKILL.md",
             SKILL_ROOT / "references" / "initialization-and-adoption.md",
+            *sorted((SKILL_ROOT / "references").glob("v3-*.md")),
+            SKILL_ROOT / "references" / "v2.md",
         )
         for document in documents:
             content = document.read_text(encoding="utf-8")

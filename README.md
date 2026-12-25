@@ -1,5 +1,11 @@
 # AgentDesk
 
+> **V3 开发分支** · 新项目使用[轻量协作与恢复指南](docs/agentdesk-v3.md)。显式调用 `$agentdesk`，保留独立岗位，支持 PM 主动收取。下方安装命令及三种模式属于 V2 已发布版本，请勿将其当作 V3 安装步骤。
+>
+> This branch defaults to [AgentDesk V3](docs/agentdesk-v3.md) for new projects. The public tag and mode descriptions below document V2. Existing projects keep their pinned release.
+
+## V2 · 已发布版本
+
 [English](#english) · [中文](#中文)
 
 ## English

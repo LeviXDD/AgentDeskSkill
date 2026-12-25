@@ -76,7 +76,7 @@
 8. 在同一个提交中首次加入 `current_dispatch`，同时新增唯一匹配的派发事件/outbox、更新的状态/视图，以及同提交的审批事件（如有）。事件的 `lease_epoch` 必须为 >= 1 的整数；同提交的审批和派发 epoch 相同。
 9. 不带 legacy 参数运行严格校验，并检查视图。
 10. 通过已核验运行时路由解析 `destination_role_id`，把自包含 outbox 消息投递到该精确独立会话。消息必须说明预期岗位身份/标题、完整冻结任务卡、worktree/分支/提交事实、逻辑回调目标 `PM`，以及禁止修改控制面状态。
-11. 在 `.agentdesk/runtime/transport-receipts.yaml.dispatch_receipts` 中按原 `message_id` 记录 provider 结果。成功条目必须证明已投递的派发和逻辑岗位、实际运行时目标、provider 状态/回执及投递时间。不得将回执复制到 Git。
+11. 在 `.agentdesk/runtime/transport-receipts.yaml.dispatch_receipts` 中以 `dispatch_id` 为键记录 provider 结果，并在条目中保留原 `message_id`。成功条目必须证明已投递的派发和逻辑岗位、实际运行时目标、provider 状态/回执及投递时间。不得将回执复制到 Git。
 12. 要求已绑定 Worker 会话回传包含 `task_id + revision + attempt + dispatch_id` 的接单确认，之后才能转为 `InProgress`。传输回执证明投递，接单确认才证明岗位接收了正确任务卡。
 13. 运行 `python3 -I <skill-dir>/scripts/validate_runtime.py --project <repo> --role-id <role-id> --check-active`。失败时冻结后续生命周期推进，直到完成对账。
 
@@ -90,7 +90,7 @@
 4. 在 `.agentdesk/runtime/transport-receipts.yaml.callback_receipts` 中按该 `callback_id` 记录 provider 结果。回执只在运行时保存，必须标识回调、派发、逻辑源/目标、真实本地路由、provider 状态/回执和投递时间。
 5. 回调有成功回执前，Worker 不得宣称编排完成。无法发送时，在可见最终回复中报告传输失败，并使原回调 ID 保持可重试。
 6. PM 对照当前派发和回执核验回调身份，再将任务转入审查。Git 中找到的报告是持久恢复证据，不证明回调已送达。
-7. 记录已接收回调后，运行 `python3 -I <skill-dir>/scripts/validate_runtime.py --project <repo> --role-id <role-id> --check-active`。宣称本地闭环完成前，还必须通过 `python3 -I <skill-dir>/scripts/validate_project.py --project <repo> --require-runtime`。
+7. 记录已接收回调后，按岗校验该任务。若立即执行最终校验，直接运行 `python3 -I <skill-dir>/scripts/validate_project.py --project <repo> --require-runtime`，其内部会检查全部活动任务。
 
 ## Heartbeat 门禁
 
