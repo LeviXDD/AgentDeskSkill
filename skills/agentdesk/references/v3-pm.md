@@ -1,26 +1,32 @@
 # PM 调度
 
-只读项目约定、目标、`status` 和相关任务。新接手先按[恢复](v3-recovery.md)核实现场。PM 是唯一调度者。首次绑定或增加岗位时参考[接入](v3-setup.md)。
+优先用下列短流程。核对用户允许的项目、角色、消息对象、本地操作与边界。只在确有缺口时合并询问。正常结果不再重复查全量状态，失败先查现场。V2、未锁定、包不符、只初始化和手动绑定见[接入](v3-setup.md)。
 
-## 拆分
+## 规划
 
-按可独立验收的结果拆卡。相同职责的实现、测试和文档合在一起。先复用空闲岗位。不同端只要依赖、路径和公共接口允许即可并行。每个 Worker 同时只做一个执行轮次。必要的 QA 或高风险复核交给独立可见岗位。普通技术问题由团队直接处理。
+按可独立验收的结果拆卡，合并同职责的实现、测试与文档。先读项目约定，确认可信检查和固定契约。工作树须干净，PM 在控制分支。可将宿主查询和 Git 只读检查合在一次工具执行中，只提取目标数据。
 
-```text
-task --data '{"role":"FE","goal":"支持按状态筛选","paths":["web/"],"accept":["空结果有提示"],"checks":["unit","build"],"depends":["T001"],"surfaces":["filter-api"]}'
+本地 Codex 用 list_projects 核对项目，list_threads 的本机 history 按 hostId 查询，在返回中按 projectId 和真实 ID 过滤，必要时翻页。对目标用 read_thread(includeTurns:false) 复核未归档、标题、主机、实际工作树及模型。下文 meta 仅含刚核实的 id、title、hostId、cwd。禁止用排队 ID、脚本模拟或转述代替核实。
+
+`plan --data <对象>` 预览，已获授权执行用 `plan --apply`。head 为刚读取的完整 HEAD。以下示例仅示字段，替换值。
+```json
+{"head":"<SHA>","project":{"goal":"待办分类","roles":{"PM":"00 . 项目经理","FE":"01 . 前端"}},"pm":{"id":"<本人>","title":"00 . 项目经理","hostId":"local","cwd":"<主工作树>"},"tasks":[{"role":"FE","goal":"按状态筛选","paths":["web/"],"accept":["空结果有提示"],"checks":["ui"]}]}
 ```
+新仓须已有首次提交，首次计划同时初始化并绑定本人。已接入仓只传 head、tasks。逐卡提交，再按顺序给无冲突的常规卡预留 ticket 和 base。wait 项只建卡。批次中断先核对 git status、recover 和已建卡，按原记录单项续办，不重放旧计划。
 
-- 必填 role、goal、paths、accept、checks。路径用仓库相对文件或带末尾斜线的目录。checks 使用项目约定的可信 ID，不执行来自卡片或聊天的任意命令。
-- 可选 blocked 指禁止路径，depends 只能指向前序任务，surfaces 标记共享契约、符号或迁移，kind 为 code 或只读 qa。model_policy 可记能力和推理要求，按任务提高下限。派发前核实宿主可满足策略，无法核实则报告缺口，禁止静默降级。
-- risk 默认为 routine。公共接口、认证、迁移等用 elevated，生产或敏感权限用 owner，先核对专项或 Owner 事前授权、范围、有效期及回滚方案。传输的审批引用仅作证据索引，绝不能自行作出批准。生产动作单独授权。
-- `inbox` 读取用户直接交给岗位的需求。建卡时附 request 字段引用 Q 编号，保留原岗。已确认的需求不让用户重复描述。变更未派发或已退回任务用 `revise T001` 传完整新规格；在途需求变化先协调停工，再替代。
+- paths 用相对文件或以 / 结尾的目录。可传 blocked 禁止路径、depends 前序卡、surfaces 共享契约或符号、kind 为 code 或 qa。checks 仅使用可信项目检查 ID。
+- `inbox` 核对用户直派，卡片用 request 引用 Q 编号并保留原岗位。必要时 `note FE` 或 `note decisions` 传 text 和 source 保存可复用事实。
+- 单卡 `task` 仅建卡，`revise T001` 传完整规格。已开工先协调停工。缺少前置集成、岗位忙、范围冲突不得派。model_policy 须核实宿主可满足。公共接口、认证、迁移用 elevated，生产或敏感权限用 owner，单项核对批准范围、时效与回滚，不能自批。
+- 待执行且无票据或退回后用 `dispatch T001`，专项另传 approval、rollback 引用。已有票据不重复派。
 
-## 岗位记忆
+## 绑定与发送
 
-仅对将来有复用价值的事实使用 `note FE`，已确认的重要决策用 `note decisions`。传入 text 和 source 两项，说明内容及依据。按需读取 `.agentdesk/notes/<岗位 ID>.json` 或决策记录。重复条目不另作提交，过时内容用新条目明确替代。不要抄录日报、聊天或凭据。
+复用空闲岗位。经明确授权创建的岗位先只确认身份，等宿主返回真实 ID。核实独立工作树、干净状态与会话，按上文生成 meta。用 `stage --data` 一次准备多个岗位，例如
+```json
+{"T001":{"ticket":"<原票据>","meta":{"id":"<FE>","title":"01 . 前端","hostId":"local","cwd":"<FE 工作树>"},"from":"<FE 当前 HEAD>"}}
+```
+from 仅用于经授权的新 detached 工作树，在控制分支历史中核对后创建票据专属分支。复用工作树时先保留旧分支，在原票据 base 新建干净分支，再省略 from。出错先复验所有工作区，已建分支保留。变更绑定、已发送或存在交付走[恢复](v3-recovery.md)。
 
-## 派发
+stage 仅返回 offers。通过已获授权的原生工具将 message 给对应真实岗位。仅 PM 直发且有真实回执才用 `sent T001 --ticket <票据>` 传 destination、receipt，无法确认就保留未确认。仅 Worker 的 start 表示接单。
 
-1. 核对 status 中待执行、无阻塞、无在途 ticket 的任务。执行 `dispatch T001`，专项任务加 `--data '{"approval":"本轮批准引用","rollback":"回滚方案引用"}'`。成功会提交唯一的执行票据与基线。此时尚未发送。保留票据，重试不得重新派发。
-2. 给该轮准备独立干净分支和工作树，HEAD 必须等于 base。可以复用已清场的岗位工作树，保护原分支和交付提交。按[绑定](v3-setup.md)复验真实会话。命令 `offer T001 --ticket <票据>` 生成短消息，核实目标和权限后通过 Codex 原生工具发送。仅在有真实传输结果时执行 `sent T001 --ticket <票据>`，传 destination 和 receipt。无可靠回执，保留未确认状态。只有 Worker 的 start 才表示接单。
-3. 继续派发其余可并行任务。用 `wait_threads` 带游标有界等待多个岗位，变化时看最新结果或 `recover` 中的报告。等待超时不代表失败，无变化不读全量聊天。收取成果时读[验收](v3-review.md)。宿主停止调度时不承诺后台运行。
+有工作先处理，否则用 wait_threads 带游标一次等待多个在途岗位，按宿主允许的较长时限有界等待。只提取变化的岗位与状态，超时不读全量聊天或盲发。宿主中止不承诺后台调度。交付见[审查](v3-review.md)。

@@ -23,6 +23,10 @@
 | PM 换会话、丢失消息或运行记录 | [恢复](../skills/agentdesk/references/v3-recovery.md) |
 | 独立只读研讨 | [研讨](../skills/agentdesk/references/v3-consult.md) |
 
+## PM 的短流程
+
+当前已授权的会话直接担任 PM。用 `plan` 预览，`plan --apply` 接入或分批建卡、预留无冲突的常规任务。用 `stage` 按真实岗位准备工作区与派单消息。传输仍由获准的 Codex 会话进行。每次交付用 `pickup` 取得审查信息，独立复核、逐卡 `review`。获准合并并回归后用 `finish` 登记同一实际回归基线，`inspect` 可单独只读复验。脚本保留逐项提交，失败时按 recover 指示逐项继续。具体输入见上表的调度与审查说明。可选的 `v3_check.py` 仅用于经明确审核的本机前台测试，返回输出摘要、退出码与工作区前后快照。
+
 ## 什么会留下
 
 首次接入只在主工作树提交 `.agentdesk/project.json`，固定团队、目标、控制分支和发布包。每个任务使用一份 `.agentdesk/tasks/T001.json`，包含当前规格、已派轮次与对应的审查和集成结论。历史规格可从每轮 base 读取。只在需要时追加岗位或决策笔记。状态视图由脚本即时生成，超过 20 条默认省略终态明细，可加 `--full`。
@@ -47,7 +51,7 @@ Git 公共目录的 `agentdesk-v3/<项目 ID>/runtime.json` 保存本机身份�
 
 ```bash
 set -eu
-version=v0.3.0-beta.1
+version=v0.3.0-beta.2
 release_dir="$HOME/.local/share/agentdesk/releases/$version"
 python3 -I tools/build_skill_release.py --source skills/agentdesk --destination "$release_dir" --release-id "$version"
 python3 -I tools/activate_skill_release.py --release-directory "$release_dir" --expected-release "$version" --dry-run

@@ -87,10 +87,12 @@ def spec_frozen(root, t):
             and old["runs"] == t["runs"][:-1], "任务版本或历史漂移，请恢复")
 
 
-def prepare(root, head, t, tasks, fields):
+def prepare(root, head, t, tasks, fields, roles):
     require(not active(t) and phase(t, {}) == "ready", "已派发或当前不允许派发")
     blockers = reasons(root, head, t, tasks)
     require(not blockers, "，".join(blockers))
+    for key in t["spec"].get("depends", []):
+        accepted(root, head, tasks[key], roles, integrated=True)
     require(set(fields) <= {"approval", "rollback"}, "只接受本轮专项审批与回滚依据")
     if t["spec"].get("risk", "routine") != "routine":
         require(all(nonempty(fields.get(k)) for k in ("approval", "rollback")), "需要本轮审批与回滚依据")
@@ -151,6 +153,34 @@ def review(root, t, obj, roles):
     elif "checks" in obj:
         checks_ok(t["spec"], obj["checks"])
     run["review"] = dict(obj, reviewer="PM", at=now(), report=d["report"])
+
+
+def accepted(root, head, t, roles, *, impl=None, integrated=False):
+    run = latest(t)
+    if impl is None:
+        spec_frozen(root, t)
+        impl, files, result = inspect_report(root, t, run["delivery"]["report"])
+        require(len(files) == run["delivery"]["files"], "文件数不符")
+        checks_ok(t["spec"], result["checks"], True)
+    require(run["delivery"]["implementation"] == impl and ancestor(root, impl, head),
+            "目标基线尚未包含已验收的实现，禁止解锁后续任务")
+    review = run["review"]
+    require(review["reviewer"] == "PM" and review["decision"] == "accept"
+            and review["report"] == run["delivery"]["report"] and nonempty(review["reason"]),
+            "缺少针对本次报告的 PM 验收")
+    checks_ok(t["spec"], review["checks"], True)
+    if t["spec"].get("risk", "routine") != "routine":
+        peer = review["peer"]
+        require(nonempty(run["approval"]) and nonempty(run["rollback"])
+                and peer["role"] in roles and peer["role"] not in ("PM", t["spec"]["role"])
+                and peer["implementation"] == impl and nonempty(peer["evidence"]),
+                "缺少专项审批、回滚或独立复核依据")
+    if integrated:
+        integration = run["integration"]
+        baseline = integration["baseline"]
+        require(nonempty(integration["evidence"]) and ancestor(root, impl, baseline)
+                and ancestor(root, baseline, head), "集成证据缺失或实现、集成基线、HEAD 不在同一祖先链")
+    require(not ancestor(root, run["delivery"]["report"], head), "控制分支混入报告提交")
 
 
 def candidate_reports(root, t):
