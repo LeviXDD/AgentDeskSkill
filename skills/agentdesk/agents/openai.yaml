@@ -1,4 +1,7 @@
 interface:
   display_name: "AgentDesk · 多 Agent 软件开发编排"
-  short_description: "以圆桌研讨、独立岗位任务、主动回调和可验证证据编排软件交付"
-  default_prompt: "使用 $agentdesk 判断当前议题是否需要有明确边界的多会话咨询，再通过已核验的独立岗位任务、主动回调、PM 验收，以及仓库和运行时校验组织执行。"
+  short_description: "组织独立可见的岗位并行开发，由 PM 收取成果、验收和恢复项目"
+  default_prompt: "使用 $agentdesk 查看项目进度，列出当前可并行开展的工作和需要我决策的事项。"
+
+policy:
+  allow_implicit_invocation: false

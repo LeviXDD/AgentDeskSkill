@@ -1,5 +1,7 @@
 # 版本隔离与安全升级
 
+> 本页保留 V2 的历史流程。新项目请从 [V3 使用指南](agentdesk-v3.md) 开始，已有项目按各自的版本锁执行。
+
 AgentDesk 的 Skill 文件、项目控制面和正在执行的任务不是同一类状态。升级时必须把三者分开，否则“改了 Skill 源码”可能在下一轮对话中悄悄改变一个进行中项目的规则。
 
 ## 三层版本身份
@@ -187,9 +189,9 @@ python3 -I tools/activate_skill_release.py \
 
 激活器会重新计算摘要、拒绝可写或含符号链接的发布包，并只替换 `~/.codex/skills/agentdesk` 这个链接；它不会迁移任何项目。已经打开的会话可能仍缓存旧 Skill，因此切换后应新开验证会话，活动 attempt 仍按原锁完成。
 
-## 当前仓库的版本状态
+## V2 历史版本状态
 
-- `v0.2.0-beta` 是当前公开 beta；它的 Git tag 固定源码 commit，正式写入安装必须
+- `v0.2.0-beta` 的 Git 标签固定源码提交，正式写入安装必须
   从该 tag 构建 release ID 同名的只读 bundle；
 - tag 内的 `0.2.0-dev` / `development` 清单是防伪门禁，不表示公开版本仍未发布；
   通用 Skill installer 或 GitHub 自动生成的源码压缩包都不会把它变成 Stable；

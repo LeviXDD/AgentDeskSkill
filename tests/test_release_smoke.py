@@ -22,6 +22,7 @@ SCRIPT_NAMES = (
     "validate_consultations.py",
     "validate_project.py",
     "validate_runtime.py",
+    "v3.py",
 )
 
 
@@ -77,7 +78,10 @@ class ReleaseSmokeTests(unittest.TestCase):
             self.assertTrue((REPO_ROOT / relative).is_file(), relative)
 
         readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn('release_tag="v0.2.1-beta"', readme)
+        self.assertIn('release_tag="v0.3.0-beta.2"', readme)
+        self.assertIn('source_commit="923e4f86dcfd6b0e8822ac81bd513ad70c4421ae"', readme)
+        self.assertIn('bundle_sha256="e3f931db49cbc4fea141a91c735559d1d3735a28ab6eacfc3b9b36b7df1a98c1"', readme)
+        self.assertIn('record["bundle"]["sha256"] != digest', readme)
         self.assertIn("--branch \"$release_tag\"", readme)
         self.assertIn("--source skills/agentdesk", readme)
         self.assertIn("--release-id \"$release_tag\"", readme)
@@ -93,7 +97,8 @@ class ReleaseSmokeTests(unittest.TestCase):
         source_manifest = json.loads(
             (SKILL_ROOT / "release-manifest.json").read_text(encoding="utf-8")
         )
-        self.assertEqual("0.2.1-dev", source_manifest["skill_release"])
+        self.assertEqual("0.3.0-dev", source_manifest["skill_release"])
+        self.assertEqual("agentdesk.protocol/v3", source_manifest["default_protocol"])
         self.assertEqual("development", source_manifest["release_status"])
         self.assertIsNone(source_manifest["source_commit"])
         self.assertIsNone(source_manifest["bundle_sha256"])
@@ -132,12 +137,15 @@ class ReleaseSmokeTests(unittest.TestCase):
             content = document.read_text(encoding="utf-8")
             for block in re.findall(r"```bash\n(.*?)```", content, re.DOTALL):
                 if (
-                    'release_tag="v0.2.1-beta"' in block
+                    'release_tag="v0.3.0-beta.2"' in block
+                    or 'release_tag="v0.2.1-beta"' in block
                     or 'backup_path="$backup_root/agentdesk-legacy-backup"' in block
                 ):
                     selected_blocks.append((document, block))
 
-        self.assertEqual(5, len(selected_blocks))
+        # One shared V3 install, two historical V2 installs and a legacy backup.
+        self.assertEqual([1, 1, 2], [sum(path == doc for path, _ in selected_blocks)
+                                     for doc in documents])
         for document, block in selected_blocks:
             self.assertIn("(\n  set -eu\n", block, str(document))
             parsed = run("sh", "-n", "-c", block, cwd=REPO_ROOT)
@@ -167,6 +175,12 @@ class ReleaseSmokeTests(unittest.TestCase):
             "scripts/validate_consultations.py",
             "scripts/validate_project.py",
             "scripts/validate_runtime.py",
+            "scripts/v3.py",
+            "scripts/v3_pm.py",
+            "scripts/v3_check.py",
+            "scripts/v3_inspect.py",
+            "scripts/v3_git.py",
+            "scripts/v3_runtime.py",
             "references/consultation-protocol.md",
             "references/initialization-and-adoption.md",
             "references/versioning-and-upgrades.md",
@@ -197,6 +211,8 @@ class ReleaseSmokeTests(unittest.TestCase):
         documents = (
             SKILL_ROOT / "SKILL.md",
             SKILL_ROOT / "references" / "initialization-and-adoption.md",
+            *sorted((SKILL_ROOT / "references").glob("v3-*.md")),
+            SKILL_ROOT / "references" / "v2.md",
         )
         for document in documents:
             content = document.read_text(encoding="utf-8")

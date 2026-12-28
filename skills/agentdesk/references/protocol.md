@@ -227,7 +227,7 @@ Codex 的确定性工具顺序见 [Codex 任务运行时适配器](codex-runtime
 | `Draft` | 目标或验收条件尚未冻结 | 否 |
 | `Ready` | 规格完整、依赖满足、可进入调度 | 否 |
 | `Dispatched` | 已针对派发前验证过的真实岗位 route 建立唯一派发并写入 outbox；尚不等于角色已接单 | 否 |
-| `InProgress` | 角色已确认接单或出现可验证工作活动 | 否 |
+| `InProgress` | 角色已明确确认本次派发 | 否 |
 | `ReviewReady` | 本轮双提交交付证据完整，等待 PM 验收 | 否 |
 | `Returned` | PM 拒绝当前交付，等待修订或重派 | 否 |
 | `Blocked` | 存在明确、可解除的阻塞条件 | 否 |
@@ -246,8 +246,8 @@ Codex 的确定性工具顺序见 [Codex 任务运行时适配器](codex-runtime
 |---|---|---|---|---|---|
 | `Draft` | `TASK_SPECIFIED` | PM | 规格字段完整；验收条件可验证；路径边界明确 | `Ready` | 固定 `revision`；计算依赖与并发条件 |
 | `Ready` | `TASK_DISPATCHED` | PM | 依赖满足；WIP 有容量；冲突与模型策略 guard 通过；PM/岗位真实任务、精确标题、PM callback route、host、独立 worktree 均 verified；创建新可见任务已有显式授权；已生成新 `dispatch_id` | `Dispatched` | 创建 attempt；冻结 `model_selection`；写 outbox；记录不可变 `base_commit`；随后向已验证 route 真实发送并记录 receipt |
-| `Dispatched` | `DISPATCH_ACKNOWLEDGED` | PM | ack 的 `dispatch_id` 与当前 attempt 一致 | `InProgress` | 记录 ack 时间与角色逻辑 ID |
-| `Dispatched` | `WORK_OBSERVED` | PM | 未收到 ack，但能验证当前 attempt 已开始工作 | `InProgress` | 记录观察证据；不得仅凭 heartbeat 推断 |
+| `Dispatched` | `DISPATCH_ACKNOWLEDGED` | PM | Worker 明确确认的 `task_id + revision + attempt + dispatch_id` 与本次派发一致 | `InProgress` | 记录 ack 时间与角色逻辑 ID |
+| `Dispatched` | `WORK_OBSERVED` | PM | 未收到 ack，但能验证当前 attempt 已有工作活动 | `Dispatched` | 仅保留恢复证据并核对原派发，禁止伪造 ack 或另开 attempt |
 | `InProgress` | `DELIVERY_SUBMITTED` | PM | 回调 ID 当前有效；`delivery_status: completed`；双提交与全部验收证据完整；report 可解析；基线匹配 | `ReviewReady` | 固定交付引用；标记 `delivery_state: submitted` |
 | `ReviewReady` | `DELIVERY_ACCEPTED` | PM | 验收命令通过；acceptance 已写；实现提交与审查对象一致 | `Accepted` | 固定 `accepted_commit`；交付状态改为 `accepted`；关闭活动派发 |
 | `ReviewReady` | `DELIVERY_RETURNED` | PM | acceptance 明确列出未通过项 | `Returned` | 当前 attempt 的交付状态改为 `rejected`；保存返工要求；关闭活动派发 |

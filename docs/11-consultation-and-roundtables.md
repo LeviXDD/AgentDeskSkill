@@ -1,5 +1,7 @@
 # 咨询与圆桌研讨
 
+> 本页保留 V2 的历史流程。新项目请从 [V3 使用指南](agentdesk-v3.md) 开始，已有项目按各自的版本锁执行。
+
 本页定义 AgentDesk V1 的执行前咨询契约。它用于在任务卡生成之前获得独立专业意见，帮助 Owner 看清前提、风险与分歧。
 
 > 咨询是可选、只读的 advisory workflow。它与 `docs/pm/state/tasks.yaml`、Active roles 和执行看板正交，不改变任何执行任务状态，也不授予实施权限。
