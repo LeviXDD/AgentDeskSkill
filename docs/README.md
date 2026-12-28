@@ -1,8 +1,12 @@
 # AgentDesk 用户文档
 
-## V3 · v0.3.0-beta.3 本地候选版
+## V3 · v0.3.0-beta.4 本地候选版
 
-[迁移说明与限制](releases/v0.3.0-beta.3.md) · [V2 项目交接操作](../skills/agentdesk/references/migration-v2-v3.md)
+[无锁接续、返工与恢复](releases/v0.3.0-beta.4.md) · [迁移步骤](../skills/agentdesk/references/migration-v2-v3.md)
+
+## V3 · v0.3.0-beta.3
+
+[上一轮迁移说明与限制](releases/v0.3.0-beta.3.md)
 
 ## 已发布版本 · v0.3.0-beta.2
 

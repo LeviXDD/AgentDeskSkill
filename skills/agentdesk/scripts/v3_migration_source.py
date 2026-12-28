@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -12,6 +13,7 @@ from check_compatibility import CompatibilityError, compute_bundle_digest, _writ
 from validate_project import _frontmatter_scalars_from_text, _yaml_subset_mapping_from_text
 from validate_runtime import _load_roles, _non_placeholder
 from v3_git import ancestor, blob, commit, git
+from v3_migration_history import returned
 from v3_store import V2, detect, nonempty, parse, path_at, require, root_of
 
 
@@ -83,6 +85,8 @@ def _run(root, source, name, *args):
     require(result.returncode == 0, f"V2 {name}.py 校验失败，请用原包单独核验后再迁移")
     if name == "check_compatibility":
         require(parse(result.stdout).get("status") == "compatible", "V2 兼容检查存在警告或版本风险")
+    if name == "adopt_legacy_project":
+        require(parse(result.stdout).get("status") == "durable", "V2 首次认领未完成")
 
 
 def _frozen(root, head, rel):
@@ -158,7 +162,14 @@ def _task(root, head, task):
     return current
 
 
-def _transport(root, head, ledger, runtime):
+def retained_report(root, base, path, sha):
+    require(re.fullmatch(r"docs/pm/reports/TC-[0-9]{3,}-r[1-9][0-9]*-a[1-9][0-9]*\.md", path)
+            and blob(root, sha, path) == blob(root, base, path), "报告与交接基线不一致")
+    require(git(root, "for-each-ref", "--contains=" + sha, "--count=1", "--format=%(refname)",
+                "refs/heads", "refs/remotes", "refs/tags"), "报告提交缺少可恢复的分支或标签")
+
+
+def _transport(root, head, ledger, runtime, counts=None, reports=None):
     """Correlate each intent with a closed Git dispatch. Never infer receipt from delivery."""
     receipts = runtime / "transport-receipts.yaml"
     sent, callbacks = {}, {}
@@ -178,19 +189,35 @@ def _transport(root, head, ledger, runtime):
                 "V2 交付派单标识缺失或重复")
         closed[report["dispatch_id"]] = (task, report)
 
-    ids, callback_ids = set(), set()
-    missing = 0
+    ids, dispatch_ids, callback_ids = set(), set(), set()
+    missing = history = 0
+    matched = set()
     for path in (root / "docs/pm/outbox").iterdir():
         if path.name == ".gitkeep":
             continue
         require(path.is_file() and path.suffix == ".yaml", "V2 outbox 含未知文件")
-        msg = _mapping(_frozen(root, head, path.relative_to(root).as_posix()))
+        rel = path.relative_to(root).as_posix()
+        raw = _frozen(root, head, rel)
+        msg = _mapping(raw)
         key, mid = msg.get("dispatch_id"), msg.get("message_id")
         require(msg.get("schema_version") == "agentdesk.outbox-message/v2"
                 and msg.get("message_type") == "task.dispatch" and nonempty(mid) and mid not in ids
-                and nonempty(key) and key in closed, "V2 outbox 存在重复、未关闭或无法追溯的派单")
+                and nonempty(key) and key not in dispatch_ids, "V2 outbox 存在重复、未关闭或无法追溯的派单")
         ids.add(mid)
-        task, report = closed.pop(key)
+        dispatch_ids.add(key)
+        if key in closed:
+            task, report = closed.pop(key)
+        else:
+            try:
+                task, report = returned(root, head, ledger, rel, raw, _Quiet())
+                history += 1
+            except (KeyError, TypeError, AttributeError) as exc:
+                raise ValueError("V2 outbox 对应的历史证据异常") from exc
+        require(task["report_path"] not in matched, "V2 交付报告重复")
+        retained_report(root, head, task["report_path"], task["report_commit"])
+        if reports is not None:
+            reports[task["report_path"]] = task["report_commit"]
+        matched.update((task.get("report_path"), task.get("acceptance_path")))
         role = msg.get("destination_role_id")
         require(role == report.get("role_id") and all(
             msg.get(k) == task[k] == report.get(k) for k in ("task_id", "revision", "attempt")),
@@ -207,6 +234,7 @@ def _transport(root, head, ledger, runtime):
         require(isinstance(d, dict) and isinstance(c, dict)
                 and d.get("dispatch_id") == c.get("dispatch_id") == key and d.get("message_id") == mid
                 and d.get("role_id") == role == c.get("source_role_id") and c.get("destination_role_id") == "PM"
+                and _non_placeholder(d.get("provider_receipt")) and _non_placeholder(d.get("sent_at"))
                 and d.get("status") == "acknowledged" and _non_placeholder(d.get("acknowledged_at"))
                 and c.get("callback_id") == cid and c.get("status") == "received"
                 and _non_placeholder(c.get("provider_receipt")) and _non_placeholder(c.get("received_at"))
@@ -216,7 +244,44 @@ def _transport(root, head, ledger, runtime):
                 and d["source_thread_id"] != d["destination_thread_id"],
                 "V2 派单或回调回执尚未闭合，请先按旧协议对账")
     require(not (closed or sent or callbacks), "V2 存在无对应 outbox 的交付或回执")
+    for folder in ("reports", "acceptances"):
+        for doc in (root / "docs/pm" / folder).glob("TC-*-r*-a*.md"):
+            require(doc.relative_to(root).as_posix() in matched, "V2 有未匹配派单的交付或验收记录")
+    if counts is not None:
+        counts.update(dispatches=len(dispatch_ids), returned_history=history, receipt_pairs=len(dispatch_ids) - missing)
     return [f"{missing} 条 V2 历史派单没有传输回执，未验证实际消息送达和回调"] if missing else []
+
+
+def legacy_parent(root, head):
+    """Recognize the first pin of an existing V2 ledger, never presume its original release."""
+    pins = git(root, "log", "--first-parent", "--no-renames", "--diff-filter=A",
+               "--format=%H", head, "--", V2).splitlines()
+    require(len(pins) == 1, "V2 曾有版本锁或缺少完整历史，无法确认首次认领")
+    pin = pins[0]
+    parents = git(root, "rev-list", "--parents", "-1", pin, "--").split()[1:]
+    for parent in parents:
+        if (git(root, "ls-tree", parent, "--", "docs/pm/state/tasks.yaml")
+                and not git(root, "ls-tree", parent, "--", V2)):
+            require(len(parents) == 1, "V2 首次认领须为单独提交")
+            require(not git(root, "log", "-1", "--format=%H", parent, "--", V2),
+                    "V2 曾有版本锁，不能当作首次认领")
+            require(blob(root, parent, "docs/pm/state/tasks.yaml") ==
+                    blob(root, pin, "docs/pm/state/tasks.yaml"), "首次认领改变了原账本")
+            if pin != head:
+                require(git(root, "diff", "--name-only", "--no-renames", parent, pin, "--") == V2
+                        and blob(root, pin, V2) == blob(root, head, V2),
+                        "历史首次认领包含其他变更或锁已变化，需单独复核")
+            return parent
+    return None
+
+
+def runtime_digest(runtime):
+    h = hashlib.sha256()
+    for path in sorted(runtime.rglob("*")):
+        require(not path.is_symlink() and (path.is_dir() or path.is_file()), "V2 私有记录类型变化")
+        h.update(path.relative_to(runtime).as_posix().encode() + b"\0")
+        h.update(b"D" if path.is_dir() else b"F" + hashlib.sha256(path.read_bytes()).digest())
+    return h.hexdigest()
 
 
 def inspect_v2(root: Path, source: Path) -> dict:
@@ -231,17 +296,27 @@ def inspect_v2(root: Path, source: Path) -> dict:
     for folder in (path_at(root, "docs/pm"), runtime):
         require(folder.is_dir() and all(not p.is_symlink() and (p.is_dir() or p.is_file())
                                       for p in folder.rglob("*")), "V2 记录目录缺失或含特殊文件")
-    ledger = parse(_frozen(root, head, "docs/pm/state/tasks.yaml"))
+    private = runtime_digest(runtime)
+    raw = _frozen(root, head, "docs/pm/state/tasks.yaml")
+    ledger = parse(raw)
+    legacy = legacy_parent(root, head)
     _run(root, source, "check_compatibility", "--operation", "write", "--require-clean", "--json")
     _run(root, source, "check_compatibility", "--operation", "migrate", "--json")
-    _run(root, source, "validate_project")
-    _run(root, source, "render_views", "--check")
+    if legacy and git(root, "rev-list", "--parents", "-1", head, "--").split()[1:] == [legacy]:
+        # The fenced verifier also checks the original writer, views and strict project validation.
+        _run(root, source, "adopt_legacy_project", "--verify-prepared", "--expected-head", legacy,
+             "--expected-state-sha256", hashlib.sha256(raw.encode()).hexdigest(), "--json")
+    else:
+        _run(root, source, "validate_project")
+        _run(root, source, "render_views", "--check")
     if (root / "docs/pm/consultations").exists():
         _run(root, source, "validate_consultations")
     _idle(root, runtime)
     roles, routes = _roles(root, source, head, runtime)
     cards = {t["task_id"]: _task(root, head, t) for t in ledger["tasks"]}
-    warnings = _transport(root, head, ledger, runtime)
-    require(commit(root) == head, "V2 基线已变化，请重新评估")
+    transport, reports = {}, {}
+    warnings = _transport(root, head, ledger, runtime, transport, reports)
+    require(commit(root) == head and runtime_digest(runtime) == private, "V2 基线或本机记录已变化，请重新评估")
     return dict(ledger=ledger, cards=cards, roles=roles, release=lock["skill"]["release"],
-                routes=routes, warnings=warnings)
+                routes=routes, warnings=warnings, transport=transport, legacy=legacy, private=private,
+                reports=reports)

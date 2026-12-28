@@ -22,7 +22,8 @@ from v3_pm import route
 from v3_store import (PROJECT, PROTOCOL, clean, config_at, detect, encode, identity, nonempty,
                       parse, path_at, public, require, root_of, task_path, tasks_at, validate_roles)
 from v3_migration_map import convert
-from v3_migration_source import inspect_v2
+from v3_migration_source import inspect_v2, legacy_parent, retained_report, runtime_digest
+from v3_migration_readiness import readiness
 
 HISTORY = "docs/agentdesk-history"
 ARCHIVE = HISTORY + "/v2"
@@ -102,14 +103,22 @@ def instructions(root, head, source, replacement):
     return new if new != old else None
 
 
-def live(root, roles, meta, old, session):
+def live(root, roles, meta, old, session, project_roots=None):
     require(set(meta) == set(roles) and session == meta["PM"]["id"], "需原 PM 本人和全部岗位的实时元数据")
+    separate = meta["PM"]["cwd"] != str(root)
+    require(project_roots is None or separate, "PM 已在控制树，无需 project_roots")
     data, heads = {}, {}
     for key in ["PM"] + sorted(set(roles) - {"PM"}):
         m = meta[key]
         if key in old:
             require(m == old[key], f"{key} 与原 V2 会话不符，先在旧项目核对，不自动替换岗位")
+        if key == "PM" and separate:
+            require(key in old, "启动目录分离时需有已核实的原 PM 路由")
+            rt.pm_anchor(root, m["cwd"], project_roots)
+            m = dict(m, cwd=str(root))
         route(root, {"roles": roles}, data, key, m)
+        if key == "PM" and separate:
+            data["routes"][key]["host_cwd"] = meta[key]["cwd"]
         cwd = Path(m["cwd"])
         clean(cwd)
         heads[key] = commit(cwd)
@@ -122,6 +131,15 @@ def guide(record):
              "原始管理记录见 [V2 档案](v2/)。V3 仅接续未完成项，历史统计不计入 V3 完成量。",
              "", "## 岗位", ""]
     lines[4:4] = info["warnings"]
+    if info.get("legacy_base"):
+        lines[2] = f"原项目未锁定版本，首次认领使用 `{info['release']}`，迁移基线 `{info['base']}`。"
+        lines.insert(4, f"认领前基线 `{info['legacy_base']}`。首次认领版本不代表历史执行版本。")
+    if info.get("pm_separate"):
+        lines.insert(4, "原 PM 启动目录与控制树分开。核对宿主项目后在控制树运行命令。")
+    if "transport" in info:
+        t = info["transport"]
+        lines.insert(4, f"共 {t['dispatches']} 轮派单，含 {t['returned_history']} 轮历史退回，"
+                     f"已核对 {t['receipt_pairs']} 对传输回执。旧回执仅供追溯。")
     lines.extend(f"- {key} · {title}" for key, title in sorted(record["roles"].items()))
     lines.extend(["", "## 仍适用的决策与风险", "", record["decisions"] or "参阅 V2 档案及原项目约定。",
                   "", "## 任务对应关系", "", "| 原任务 | 迁移前状态 | 接续 |", "|---|---|---|"])
@@ -131,7 +149,7 @@ def guide(record):
 
 
 def prepare(root, source, obj, session):
-    require(set(obj) <= {"goal", "routes", "overrides", "decisions", "agents"}, "未知迁移输入")
+    require(set(obj) <= {"goal", "routes", "overrides", "decisions", "agents", "project_roots"}, "未知迁移输入")
     head = commit(root)
     branch = git(root, "symbolic-ref", "HEAD")
     snapshot = inspect_v2(root, source)
@@ -145,8 +163,13 @@ def prepare(root, source, obj, session):
     require(set(mapping) == {t["task_id"] for t in ledger["tasks"]}, "迁移任务未完全覆盖")
     counts = dict(Counter(x["state"] for x in mapping.values()))
     summary = dict(release=snapshot["release"], base=head, counts=counts, carried=len(tasks),
+                   transport=snapshot["transport"],
                    archived=len(mapping) - len(tasks), guide=GUIDE, warnings=snapshot.get("warnings", []))
-    record = dict(schema=SCHEMA, summary=summary, roles=roles, mapping=mapping,
+    if snapshot["legacy"]:
+        summary["legacy_base"] = snapshot["legacy"]
+    if snapshot["routes"].get("PM", {}).get("cwd", str(root)) != str(root):
+        summary["pm_separate"] = True
+    record = dict(schema=SCHEMA, summary=summary, roles=roles, mapping=mapping, reports=snapshot["reports"],
                   decisions=obj.get("decisions", ""), overrides=overrides)
     package = identity()
     config = dict(protocol=PROTOCOL, package=package, branch=branch, goal=obj["goal"],
@@ -167,12 +190,12 @@ def prepare(root, source, obj, session):
                 holds=[key for key, t in tasks.items() if t.get("hold")])
     data = None
     if meta:
-        data, heads = live(root, roles, meta, snapshot["routes"], session)
-        view["approval"] = digest([outputs, meta, heads, snapshot["routes"]])
+        data, heads = live(root, roles, meta, snapshot["routes"], session, obj.get("project_roots"))
+        view["approval"] = digest([outputs, meta, heads, snapshot["private"], obj.get("project_roots")])
     else:
         view["next"] = "仅盘点。由原 PM 核实全部岗位并传 routes 后再预演"
     require(commit(root) == head and git(root, "symbolic-ref", "HEAD") == branch, "预演基线已变更")
-    return view, config, data, paths, outputs
+    return view, config, data, paths, outputs, snapshot["private"]
 
 def run(root, *args, index=None, stdin=None):
     env = dict(os.environ, GIT_NO_REPLACE_OBJECTS="1", GIT_TERMINAL_PROMPT="0")
@@ -190,7 +213,7 @@ def names(root, base, rev):
                                base, rev, "--").split("\0")))
 
 
-def install(root, config, paths, outputs):
+def install(root, config, paths, outputs, private):
     """Construct an exact tree in a temporary index. Refuse mixed commits or overwrites."""
     base = config["migration"]["base"]
     branch = config["branch"]
@@ -225,6 +248,7 @@ def install(root, config, paths, outputs):
     if not git(root, "for-each-ref", "--format=%(refname)", ref):
         run(root, "update-ref", "--no-deref", ref, base, "0" * 40)
     require(commit(root, ref) == base, "原恢复点不匹配")
+    require(runtime_digest(path_at(root, ".agentdesk/runtime")) == private, "旧运行现场变化，请重新预演")
     run(root, "apply", "--index", "--whitespace=nowarn", "-", stdin=patch)
     require(run(root, "write-tree").decode().strip() == target_tree and commit(root) == base
             and git(root, "symbolic-ref", "HEAD") == branch and not git(root, "diff", "--name-only"),
@@ -245,6 +269,8 @@ def verify(root):
     info = config["migration"]
     base = info["base"]
     require(ancestor(root, base, head), "缺少原始基线")
+    if "transport" in info:
+        require(legacy_parent(root, base) == info.get("legacy_base"), "首次认领基线不一致")
     first = git(root, "rev-list", "--first-parent", "--reverse", f"{base}..{head}", "--").splitlines()
     require(first and git(root, "rev-list", "--parents", "-1", first[0]).split() == [first[0], base],
             "迁移提交不在预期主线上")
@@ -253,6 +279,10 @@ def verify(root):
     require(all(original[k] == config[k] for k in ("id", "protocol", "branch", "migration", "package"))
             and all(config["roles"].get(k) == v for k, v in original["roles"].items()), "迁移身份或岗位变化")
     record = parse(blob(root, rev, RECORD))
+    if "transport" in info:
+        require(len(record["reports"]) == info["transport"]["dispatches"], "历史报告数量不符")
+        for path, sha in record["reports"].items():
+            retained_report(root, base, path, sha)
     require(record["schema"] == SCHEMA and record["summary"] == info and record["roles"] == original["roles"]
             and blob(root, head, RECORD) == encode(record), "交接记录漂移")
     require(tree(root, base, "docs/pm") == tree(root, rev, ARCHIVE) and
@@ -283,6 +313,11 @@ def verify(root):
     for key in sorted(routes, key=lambda k: k != "PM"):
         item = rt.route(data, key)
         require(item["title"] == config["roles"][key], "岗位名称与控制分支不符")
+        if key == "PM" and info.get("pm_separate"):
+            require("host_cwd" in item or item.get("relocated") is True, "PM 启动目录记录缺失，请重新核对绑定")
+        if "host_cwd" in item:
+            require(key == "PM" and info.get("pm_separate"), "项目未声明独立 PM 启动目录")
+            rt.pm_anchor(root, item["host_cwd"], [str(root), item["host_cwd"]])
         # A partial recovery may still lack the PM. Validate the individual
         # fields, and wait for the PM before claiming the topology is valid.
         if "PM" in routes:
@@ -295,13 +330,15 @@ def verify(root):
 
 
 def main(args):
+    if args.command == "readiness":
+        return readiness(Path(args.project))
     root = root_of(args.project)
     if args.command == "verify":
         return verify(root)
     require(args.source and Path(args.source).is_absolute(), "请明确指定可信 V2 只读包的绝对路径")
     source = Path(args.source)
     obj = parse(sys.stdin.read() if args.data == "-" else args.data)
-    view, config, data, paths, outputs = prepare(root, source, obj, args.session)
+    view, config, data, paths, outputs, private = prepare(root, source, obj, args.session)
     if args.command == "preview":
         if args.full:
             view.update(mapping=parse(outputs[RECORD])["mapping"],
@@ -312,7 +349,7 @@ def main(args):
     pid = config["id"]
     with rt.lock(root, pid):
         require(not rt.read(root, pid), "已存在迁移现场，禁止重放")
-        rev = install(root, config, paths, outputs)
+        rev = install(root, config, paths, outputs, private)
         require(verify(root)["migration"] == rev, "迁移后校验失败")
         rt.write(root, pid, data)
         return verify(root)
@@ -320,7 +357,7 @@ def main(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("preview", "apply", "verify"))
+    parser.add_argument("command", choices=("readiness", "preview", "apply", "verify"))
     parser.add_argument("--project", default=".")
     parser.add_argument("--source", help="Trusted, immutable old skills/agentdesk directory")
     parser.add_argument("--session", default=os.environ.get("AGENTDESK_THREAD"))

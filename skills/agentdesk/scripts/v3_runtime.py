@@ -148,6 +148,28 @@ def _text(field):
     return isinstance(field, str) and field.strip() == field and field.isprintable() and bool(field)
 
 
+def pm_anchor(root, host_cwd, project_roots):
+    """V2 only: an empty host launch repo is distinct from the PM's actual control tree.
+
+    The operator attests both paths belong to one host project. Never infer this
+    from names or redirect any Git write to the launch directory.
+    """
+    if not (_text(host_cwd) and isinstance(project_roots, list)
+            and len(project_roots) == 2 and all(map(_text, project_roots))
+            and set(project_roots) == {str(root), host_cwd} and host_cwd != str(root)):
+        raise ValueError("须显式核对同一宿主项目的 PM 启动目录和控制树 project_roots")
+    launch = Path(host_cwd)
+    if (not launch.is_absolute() or str(launch.resolve(strict=True)) != host_cwd
+            or launch in root.parents or root in launch.parents
+            or not (root / ".git").is_dir() or not (launch / ".git").is_dir()
+            or {p.name for p in launch.iterdir()} != {".git"}
+            or _repository(launch) != (launch, launch / ".git")
+            or git(launch, "for-each-ref") or git(launch, "rev-list", "--all", "-1")
+            or git(launch, "ls-files", "-z")
+            or git(launch, "worktree", "list", "--porcelain", "-z").count("worktree ") != 1):
+        raise ValueError("PM 启动目录不是独立空仓库，禁止跨仓绑定")
+
+
 def route(data, role):
     routes = data.get("routes") if isinstance(data, dict) else None
     record = routes.get(role) if isinstance(routes, dict) and _text(role) else None

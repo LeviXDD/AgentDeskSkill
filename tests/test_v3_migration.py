@@ -107,3 +107,52 @@ class Migration(unittest.TestCase):
         (self.repo / "docs/agentdesk-history/v2/STATUS.md").write_text("edited")
         self.git("commit", "-qam", "drift")
         self.command("verify", fail=True)
+
+    def test_first_lock_separate_pm_and_recovery(self):
+        # Rebuild the same fixture as an older V2 repo with no lock history.
+        original = self.repo
+        self.repo = original.parent / "unpinned"
+        import shutil
+        shutil.copytree(original, self.repo, ignore=shutil.ignore_patterns(".git", "AGENTDESK.lock.json"))
+        flow.repository(self.repo)
+        base = self.git("rev-parse", "HEAD")
+        self.assertEqual(self.command("readiness")["protocol"], "legacy-unpinned")
+        self.command("preview", fail=True)
+        self.old_run("adopt_legacy_project", "--apply", "--acknowledge-legacy-unpinned", "--json")
+        self.git("add", "docs/pm/AGENTDESK.lock.json")
+        self.git("commit", "-qm", "first lock")
+        launch = original.parent / "PM launcher"
+        launch.mkdir()
+        flow.git(launch, "init", "-q", "-b", "main")
+        self.meta["cwd"] = str(launch)
+        local = self.repo / ".agentdesk/runtime/routes.yaml"
+        doc = json.loads(local.read_text())
+        doc["routes"]["PM"].update(host_id="test", thread_id=self.session, worktree=str(launch),
+                                  status="verified", actual_title=self.meta["title"],
+                                  verified_at="2026-01-01T00:00:00Z")
+        local.write_text(json.dumps(doc))
+        self.command("preview", fail=True)
+        roots = self.payload["project_roots"] = [str(self.repo), str(launch)]
+        plan = self.command("preview")
+        self.assertEqual(plan["legacy_base"], base)
+        self.assertTrue(plan["pm_separate"])
+        self.assertEqual(plan["transport"]["dispatches"], 0)
+        before = local.read_bytes()
+        local.write_bytes(before + b"\n")
+        self.command("apply", "--approve", plan["approval"], fail=True)
+        local.write_bytes(before)
+        self.command("apply", "--approve", plan["approval"])
+        self.assertEqual(local.read_bytes(), before)
+        self.assertNotIn(str(launch), self.git("show", "HEAD:.agentdesk/migration.json"))
+        private = next((self.repo / ".git/agentdesk-v3").glob("*/runtime.json"))
+        private.rename(private.with_suffix(".saved"))
+        self.assertEqual(self.command("verify")["rebind"], ["PM"])
+        for values, code in [(self.meta, 1), (dict(self.meta, project_roots=roots), 0)]:
+            r = flow.run(self.repo, sys.executable, "-IB", self.script, "bind", "PM",
+                         "--session", self.session, "--data", json.dumps(values))
+            self.assertEqual(r.returncode, code, r.stderr)
+        self.assertTrue(self.command("verify")["local_bindings_checked"])
+        restored = json.loads(private.read_text())
+        self.assertEqual(restored["routes"]["PM"].pop("host_cwd"), str(launch))
+        private.write_text(json.dumps(restored))
+        self.command("verify", fail=True)

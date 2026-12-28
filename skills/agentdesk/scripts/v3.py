@@ -72,7 +72,21 @@ def bind(root, a, obj, config, tasks, data):
         require(not any(active(t) and t["spec"]["role"] == role and
                         (ack(data, latest(t)) or latest(t)["ticket"] in data.get("sent", {}))
                         for t in tasks.values()), "不能改绑在途任务，先核对交付或关闭旧轮次")
-    rt.bind(root, data, role, title, obj["id"], obj["hostId"], obj["cwd"])
+    launch = obj["cwd"] if role == "PM" and obj["cwd"] != str(root) else None
+    separate = role == "PM" and config.get("migration", {}).get("pm_separate") is True
+    if launch is not None:
+        require(separate, "PM 必须绑定控制树")
+        rt.pm_anchor(root, launch, obj.get("project_roots"))
+        require(not old or old.get("host_cwd") == launch or a.takeover, "重新核对启动目录并授权接管")
+    else:
+        require("project_roots" not in obj, "仅限从 V2 接续的独立 PM 启动目录")
+        require(not separate or a.takeover or (old and old.get("relocated") is True),
+                "原 PM 启动目录分离，迁回控制树须核实并确认接管")
+    rt.bind(root, data, role, title, obj["id"], obj["hostId"], str(root) if launch is not None else obj["cwd"])
+    if launch is not None:
+        data["routes"][role]["host_cwd"] = launch
+    elif separate:
+        data["routes"][role]["relocated"] = True
     data["routes"][role]["observed"] = now()
     rt.write(root, config["id"], data)
     return {"bound": role, "title": title}
@@ -332,6 +346,11 @@ def main(a):
     pid = config["id"]
     with (nullcontext() if op in READ or (op == "plan" and not a.apply) else rt.lock(root, pid)):
         data = rt.read(root, pid)
+        if (config.get("migration", {}).get("pm_separate") and op not in READ
+                and not (op == "bind" and a.key == "PM")):
+            pm = rt.route(data, "PM")
+            require(nonempty(pm.get("host_cwd")) or pm.get("relocated") is True,
+                    "PM 启动目录记录缺失，请重新核对绑定")
         head = commit(root, config["branch"])
         current = parse(blob(root, head, PROJECT))
         require(all(current[k] == config[k] for k in ("id", "branch", "package", "protocol"))
