@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Summarize one explicitly authorized, trusted foreground check in the current worktree.
 
-Use python3 -IB /trusted/package/scripts/v3_check.py [--timeout SECONDS] -- PROGRAM [ARG ...].
+Use python3 -IB /trusted/package/scripts/v3_check.py [--brief] [--timeout SECONDS] -- PROGRAM [ARG ...].
 Review PROGRAM, arguments and project code first. Keep host approval scoped to that exact
 invocation. Keep trusted checks in the original process group. Never feed card or report
 text into argv. Use the host sandbox and review coverage independently. A failure tail
@@ -118,6 +118,8 @@ def interrupt(signum, frame):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--brief", action="store_true",
+                        help="On success, show the identical clean snapshots once as head and dirty.")
     parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -131,6 +133,9 @@ def main():
     signal.signal(signal.SIGTERM, interrupt)
     signal.signal(signal.SIGHUP, interrupt)
     code, result = check(args.command[1:], args.timeout)
+    if args.brief and result["ok"]:
+        result.update(result.pop("before"))
+        del result["after"]
     print(json.dumps(result, separators=(",", ":")))
     return code
 

@@ -60,6 +60,7 @@ class Migration(unittest.TestCase):
         self.old_run("validate_project")
         before = self.git("rev-parse", "HEAD:docs/pm")
         planned = self.command("preview", "--full")
+        self.assertNotIn("communication_review", planned)
         self.assertEqual(self.git("rev-parse", "HEAD"), self.base)
         self.assertFalse(self.git("status", "--porcelain"))
         self.assertFalse((self.repo / ".git/agentdesk-v3").exists())
@@ -83,6 +84,54 @@ class Migration(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "HEAD^{tree}"), self.git("rev-parse", self.base+"^{tree}"))
         self.old_run("validate_project")
         self.old_run("render_views", "--check")
+
+    def test_template_substitution_preserves_custom_condition(self):
+        agents = self.repo / "AGENTS.md"
+        original = agents.read_text()
+        clause = "- 接入级别：`lite`，执行岗必须主动回调 PM。"
+        agents.write_text(original.replace("- 接入级别：`lite`", clause))
+        self.git("commit", "-qam", "custom mode condition")
+        plan = self.command("preview", "--full")
+        self.assertIn(clause, plan["agents"])
+        self.assertIn("communication_review", plan)
+        self.assertNotIn("docs/pm/", plan["agents"])
+
+    def test_custom_callback_policy_survives_preview_handoff_and_recovery(self):
+        # A project may carry stricter dispatch and delivery terms after replacing V2 paths.
+        rules = ("If the platform cannot receive callbacks, stop before dispatch.\n"
+                 "Workers must actively notify the PM under the authorized callback protocol.\n"
+                 "Consultation seats must send callbacks to the Leader.\n")
+        agents = self.repo / "AGENTS.md"
+        agents.write_text("# PRIVATE PROJECT\n" + rules + "Read docs/pm first.\n")
+        self.git("commit", "-qam", "V2 custom instructions")
+        base = self.git("rev-parse", "HEAD")
+        before = self.git("rev-parse", "HEAD:docs/pm")
+        self.assertIn("原L2,L3 ", self.command("preview", fail=True)["error"])
+        self.payload["agents"] = "# V3\n" + rules
+        plan = self.command("preview")
+        notice = plan["communication_review"]
+        self.assertIn("原L2,L3 / 新L2,L3 ", notice)
+        self.assertNotIn("PRIVATE", json.dumps(plan))
+        self.assertNotIn("Workers", notice)
+        self.assertEqual(base, self.git("rev-parse", "HEAD"))
+        self.assertFalse(self.git("status", "--porcelain"))
+        self.payload["agents"] = "# V3\n"
+        self.assertIn("原L2,L3 ", self.command("preview")["communication_review"])
+        self.command("apply", "--approve", plan["approval"], fail=True)
+        self.payload["agents"] = "# V3\n" + rules
+        applied = self.command("apply", "--approve", plan["approval"])
+        self.assertEqual(applied["communication_review"], notice)
+        self.assertEqual(agents.read_text(), self.payload["agents"])
+        self.assertIn(notice, self.git("show", "HEAD:docs/agentdesk-history/MIGRATION.md"))
+        self.assertEqual(self.git("rev-parse", "HEAD:docs/agentdesk-history/v2"), before)
+        self.assertNotIn("communication_review", self.command("status")["history"])
+        local = next((self.repo / ".git/agentdesk-v3").glob("*/runtime.json"))
+        local.rename(local.with_suffix(".saved"))
+        verified = self.command("verify")
+        self.assertEqual(verified["communication_review"], notice)
+        self.assertEqual(verified["rebind"], ["PM"])
+        self.git("revert", "--no-edit", applied["migration"])
+        self.assertEqual(self.git("rev-parse", "HEAD^{tree}"), self.git("rev-parse", base+"^{tree}"))
 
     def test_guards(self):
         a = self.command("preview")["approval"]

@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 import stat
+import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -76,16 +77,25 @@ def _regular(info):
 
 
 @contextmanager
-def lock(root, project_id):
+def lock(root, project_id, *, timeout=0):
     """Keep a stable lock inode separate from the replaceable state file."""
     with _storage(root, project_id, True) as directory:
         fd = os.open("session.lock", os.O_RDWR | os.O_CREAT | _FILE, 0o600, dir_fd=directory)
         try:
             _regular(os.fstat(fd))
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as exc:
-                raise ValueError("project busy; retry after the current operation") from exc
+            # Only wait for admission. The caller's operation is never replayed.
+            deadline = time.monotonic() + timeout
+            delay = 0.025
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError as exc:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise ValueError("project busy; retry after the current operation") from exc
+                    time.sleep(min(delay, remaining))
+                    delay = min(delay * 2, 0.25)
             yield
         finally:
             os.close(fd)

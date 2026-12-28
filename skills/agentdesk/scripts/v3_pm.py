@@ -9,10 +9,11 @@ from copy import deepcopy
 
 import v3_runtime as rt
 from v3_git import git, ancestor, commit
-from v3_store import (PROJECT, PROTOCOL, clean, detect, encode, identity, nonempty, now,
+from v3_inspect import inspect
+from v3_store import (PROJECT, PROTOCOL, clean, detect, encode, identity, nonempty, now, preserve,
                       require, save, task_path, validate_roles)
 from v3_tasks import (ack, active, accepted, candidate_reports, latest, phase, prepare, reasons,
-                      spec_frozen, spec_ok)
+                      source_ok, spec_frozen, spec_ok)
 
 
 def new_task(tasks, roles, data, spec):
@@ -108,15 +109,31 @@ def reserve(root, head, config, tasks, batch, rows):
     return {"head": head, "tasks": rows, "sent": False}
 
 
+def reusable(tasks, data, role, branch, tip):
+    """Only an explicitly named, reviewed delivery on the same worker's original branch."""
+    worker = rt.route(data, role)
+    for task in tasks.values():
+        if task["spec"]["role"] != role:
+            continue
+        for prior in task["runs"]:
+            receipt = ack(data, prior)
+            if (receipt and receipt["thread"] == worker["thread"] and receipt["branch"] == "refs/heads/" + branch
+                    and prior.get("delivery", {}).get("report") == tip
+                    and prior.get("review", {}).get("report") == tip
+                    and prior["review"]["decision"] in ("return", "accept")):
+                return True
+    return False
+
+
 def stage(root, head, config, tasks, data, obj, offer):
-    """Verify a full group before any checkout. Only branch clean, known detached trees."""
+    """Preflight all jobs. Leave any previous branch and its report intact."""
     require(obj, "需要任务到岗位的映射")
     staged = deepcopy(data)
     jobs = []
     for key, item in obj.items():
         t = tasks[key]
         role, run = t["spec"]["role"], latest(t)
-        require(set(item) in ({"ticket", "meta"}, {"ticket", "meta", "from"}) and
+        require(set(item) in ({"ticket", "meta"}, {"ticket", "meta", "from"}, {"ticket", "meta", "reuse"}) and
                 active(t) and not run.get("delivery") and not t.get("hold") and
                 item["ticket"] == run["ticket"] and not ack(data, run) and
                 run["ticket"] not in data.get("sent", {}), "仅准备原票据、未发送且未接单的任务")
@@ -128,21 +145,26 @@ def stage(root, head, config, tasks, data, obj, offer):
         tip = commit(tree)
         branch = git(tree, "branch", "--show-current")
         name = "agentdesk/" + run["ticket"]
-        if not branch:
+        create = not branch or "reuse" in item
+        if "reuse" in item:
+            require(branch and "refs/heads/" + branch != config["branch"] and item["reuse"] == tip
+                    and reusable(tasks, data, role, branch, tip), "仅复用原岗位已审查的交付分支，先核对现场")
+        elif not branch:
             require(tip == item.get("from") and ancestor(root, tip, head),
                     "新工作树须提供已核验且在控制分支历史内的 from")
+        if create:
             require(not git(root, "for-each-ref", "--format=%(refname)", "refs/heads/" + name),
                     "目标分支已存在，先恢复")
         else:
             require(tip == run["base"] and "refs/heads/" + branch != config["branch"]
                     and ("from" not in item or branch == name), "已有分支请先按基线复核或单独准备")
-        jobs.append((key, role, tree, tip, branch, name, run))
+        jobs.append((key, role, tree, tip, branch, name, run, create))
     messages = {}
-    for key, role, tree, tip, branch, name, run in jobs:
+    for key, role, tree, tip, branch, name, run, create in jobs:
         clean(tree)
         require(commit(tree) == tip and git(tree, "branch", "--show-current") == branch,
                 "岗位工作区已变更，先恢复")
-        if not branch:
+        if create:
             env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
             env.update(GIT_NO_REPLACE_OBJECTS="1", GIT_TERMINAL_PROMPT="0")
             result = subprocess.run(["git", "checkout", "--no-overwrite-ignore", "-b", name, run["base"], "--"],
@@ -153,6 +175,58 @@ def stage(root, head, config, tasks, data, obj, offer):
             "控制分支已变化，先恢复")
     rt.write(root, config["id"], staged)
     return {"offers": messages, "sent": False}
+
+
+def group(root, head, config, tasks, data, a, items, transition):
+    """Validate the entire selected set in process-local memory before any checkpoints."""
+    op = a.command
+    require(items and op in ("sent", "pickup", "review"), "按非空任务映射提交本批次")
+    rows = {}
+    for key, item in items.items():
+        try:
+            t = tasks[key]
+            if op == "pickup":
+                run = latest(t)
+                require(active(t) and not run.get("delivery") and item == run["ticket"],
+                        "仅收取未登记交付的原票据，已有记录用 inspect")
+                reports = candidate_reports(root, t)
+                require(len(reports) == 1, "需要唯一交付，请先 recover")
+                transition(head, data, "collect", key, {}, ticket=item, report=reports[0], defer=True)
+            elif op == "review":
+                require(isinstance(item, dict), "验收项须为对象")
+                payload = dict(item)
+                report = payload.pop("report")
+                rows[key] = transition(head, data, op, key, payload, report=report, defer=True)["state"]
+            else:
+                require(set(item) == {"ticket", "destination", "receipt"}, "缺少逐卡派发凭据")
+                result = transition(head, data, op, key, dict(destination=item["destination"],
+                                    receipt=item["receipt"]), ticket=item["ticket"], defer=True)
+                rows[key] = result["ack"]
+            if op != "sent":
+                encode(t)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"{key} 批次预检失败，未写入，{exc}") from exc
+
+    if op == "sent":
+        rt.write(root, config["id"], data)
+        return {"sent": True, "acks": rows}
+
+    # Same one-path commits as individual operations. A crash leaves a recoverable prefix.
+    for key in items:
+        require(git(root, "symbolic-ref", "HEAD") == config["branch"], "控制分支变动")
+        t = tasks[key]
+        if op == "pickup":
+            run = latest(t)
+            report = run["delivery"]["report"]
+            require(candidate_reports(root, t) == [report] and source_ok(root, run, data, report),
+                    "报告或来源已变化，先恢复")
+            preserve(root, config["id"], t, report)
+        name = "collect" if op == "pickup" else op
+        head = save(root, head, task_path(key), t, name + " " + key)
+    if op == "review":
+        return {"head": head, "states": rows}
+    return {"items": {key: inspect(root, head, config, tasks, data, key, a.full, a.brief)
+                      for key in items}}
 
 
 def finish(root, head, config, tasks, data, obj, integrate):

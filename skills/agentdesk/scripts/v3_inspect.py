@@ -130,12 +130,21 @@ def _project(root, head, config, tasks, data):
                 requests=pending)
 
 
-def inspect(root, head, config, tasks, data, key, full=False):
+def inspect(root, head, config, tasks, data, key, full=False, short=False):
     """Only bound the display after validating all checks, files and tasks."""
     result = (_task(root, head, config, tasks, data, key) if key
               else _project(root, head, config, tasks, data))
+    if not key:
+        result["scope"] = "task_integration"
     if full:
         return result
+    if short and not key and result["ok"]:
+        return {k: result[k] for k in ("ok", "scope", "head", "counts", "integrated")}
+    if (short and key and result["state"] == "review" and result["collected"]
+            and not result["issues"] and not result.get("hold")):
+        # Keep frozen scope, checks, risks, files, and all immutable review references.
+        result = {k: v for k, v in result.items()
+                  if k not in ("prepared", "branch", "collected", "ticket")}
 
     def brief(value):
         if isinstance(value, str) and len(value) > 240:

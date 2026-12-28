@@ -44,8 +44,9 @@ class CheckRunner(unittest.TestCase):
         return subprocess.run([sys.executable, "-IB", SCRIPT, *args], cwd=cwd or self.repo,
                               capture_output=True, env=self.env, timeout=10)
 
-    def check(self, *argv, code=0, timeout=5, cwd=None):
-        proc = self.invoke("--timeout", str(timeout), "--", *argv, cwd=cwd)
+    def check(self, *argv, code=0, timeout=5, cwd=None, brief=False):
+        options = ["--brief"] if brief else []
+        proc = self.invoke(*options, "--timeout", str(timeout), "--", *argv, cwd=cwd)
         self.assertEqual(proc.returncode, code, (proc.stderr, proc.stdout))
         self.assertEqual(proc.stderr, b"")
         self.assertEqual(len(proc.stdout.splitlines()), 1)
@@ -72,6 +73,33 @@ os.write(2, b'end')
         self.assertNotIn("tail", result)
         self.assertLess(len(json.dumps(result)), 400)
         self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_brief_runs_each_time_and_preserves_success_evidence(self):
+        command = [*PYTHON, "open('../runs', 'a').write('x'); print('summary')"]
+        full = self.check(*command)
+        brief = self.check(*command, brief=True)
+        self.assertEqual((self.root / "runs").read_text(), "xx")
+        self.assertEqual(brief["head"], self.head)
+        self.assertIs(brief["dirty"], False)
+        self.assertGreaterEqual(brief.pop("ms"), 0)
+        full.pop("ms")
+        self.assertEqual(full.pop("after"), full["before"])
+        full.update(full.pop("before"))
+        self.assertEqual(brief, full)
+
+    def test_brief_preserves_failure_and_timeout_diagnostics(self):
+        for command, code, reason in [
+            ("raise SystemExit(7)", 1, "nonzero_exit"),
+            ("import time; time.sleep(15)", 124, "timeout"),
+            ("open('source', 'w').close()", 1, "worktree_changed"),
+        ]:
+            with self.subTest(reason=reason):
+                result = self.check(*PYTHON, "print('detail', flush=True); " + command,
+                                    code=code, timeout=1, brief=True)
+                self.assertEqual(result["error"], reason)
+                self.assertEqual(result["tail"], "detail\n")
+                self.assertEqual(result["before"], {"head": self.head, "dirty": False})
+                self.assertEqual(result["after"], {"head": self.head, "dirty": reason == "worktree_changed"})
 
     def test_failed_test_only_returns_bounded_combined_tail(self):
         result = self.check(*PYTHON, """

@@ -69,6 +69,20 @@ class Inventory(unittest.TestCase):
         self.assertTrue((self.pm / ".DS_Store").is_symlink())
         self.assertEqual((self.pm / "ignored.tmp").read_text(), "keep")
 
+    def test_only_custom_communication_terms_use_line_numbers(self):
+        template = (BUNDLE / "assets/project-template/AGENTS.md").read_text()
+        rules = ("# PRIVATE\n执行岗必须主动回调 PM。\n禁止 pickup 收取。\n"
+                 "咨询席的回调必须送达 Leader。\n可在授权后回调或使用 pickup。\n")
+        agents = self.root / "AGENTS.md"
+        agents.write_text(template)
+        self.assertNotIn("回调", "".join(readiness(self.root)["next"]))
+        agents.write_text(rules + template)
+        info = readiness(self.root)
+        self.assertIn("原L2,L3 ", "".join(info["next"]))
+        self.assertNotIn("PRIVATE", json.dumps(info))
+        self.assertNotIn("approval", info)
+        self.assertEqual(agents.read_text(), rules + template)
+
     def test_locked_and_tracked_finder_file(self):
         (self.pm / "AGENTDESK.lock.json").write_text(json.dumps(dict(
             protocol={"version": "agentdesk.protocol/v2"}, skill={"release": "PRIVATE"})))

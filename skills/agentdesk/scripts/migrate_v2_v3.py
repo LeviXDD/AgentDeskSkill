@@ -23,7 +23,7 @@ from v3_store import (PROJECT, PROTOCOL, clean, config_at, detect, encode, ident
                       parse, path_at, public, require, root_of, task_path, tasks_at, validate_roles)
 from v3_migration_map import convert
 from v3_migration_source import inspect_v2, legacy_parent, retained_report, runtime_digest
-from v3_migration_readiness import readiness
+from v3_migration_readiness import communication_review, custom_rules, readiness
 
 HISTORY = "docs/agentdesk-history"
 ARCHIVE = HISTORY + "/v2"
@@ -82,25 +82,26 @@ def instructions(root, head, source, replacement):
     path = path_at(root, "AGENTS.md")
     if not path.exists():
         require(replacement is None, "项目没有 AGENTS.md")
-        return None
+        return None, None
     old = blob(root, head, "AGENTS.md")
     require(old == path.read_text(encoding="utf-8"), "AGENTS.md 已变化")
-    marker = "## 必须遵守的规则"
     template = (source / "assets/project-template/AGENTS.md").read_text(encoding="utf-8")
+    custom = custom_rules(old, template)
     if replacement is not None:
         require(nonempty(replacement), "请提供人工核对过的完整项目约定")
         new = replacement
-    elif marker in template and old.endswith(template[template.index(marker):]):
-        new = old[:-len(template[template.index(marker):])]
-        new = re.sub(r"(?m)^- 接入级别：[^\n]*$", "- 协作协议：AgentDesk V3", new)
+    elif custom != old:
+        # Never erase a project-specific condition appended to the mode line.
+        new = re.sub(r"(?m)^- 接入级别：`(?:lite|standard|automated)`$", "- 协作协议：AgentDesk V3", custom)
         new += ("## AgentDesk V3\n\n按项目锁使用 V3。任务见 `.agentdesk/tasks/`，"
                 "历史与未完成事项的对应关系见 `docs/agentdesk-history/MIGRATION.md`。"
                 "派发前核对原卡、风险、检查与岗位策略。独立验收后按授权集成。\n")
     else:
         new = old
+    review = communication_review(custom, new)
     require(not re.search(r"docs/pm|\.agentdesk/runtime|AGENTDESK\.lock|AgentDesk V2|tasks\.yaml", new, re.I),
-            "请保留自定义约定并用 agents 提供已复核的 V3 版 AGENTS.md")
-    return new if new != old else None
+            "请保留自定义约定并用 agents 提供已复核的 V3 版 AGENTS.md。" + (review or ""))
+    return (new if new != old else None), review
 
 
 def live(root, roles, meta, old, session, project_roots=None):
@@ -131,6 +132,8 @@ def guide(record):
              "原始管理记录见 [V2 档案](v2/)。V3 仅接续未完成项，历史统计不计入 V3 完成量。",
              "", "## 岗位", ""]
     lines[4:4] = info["warnings"]
+    if record.get("communication_review"):
+        lines[4:4] = [record["communication_review"]]
     if info.get("legacy_base"):
         lines[2] = f"原项目未锁定版本，首次认领使用 `{info['release']}`，迁移基线 `{info['base']}`。"
         lines.insert(4, f"认领前基线 `{info['legacy_base']}`。首次认领版本不代表历史执行版本。")
@@ -171,6 +174,9 @@ def prepare(root, source, obj, session):
         summary["pm_separate"] = True
     record = dict(schema=SCHEMA, summary=summary, roles=roles, mapping=mapping, reports=snapshot["reports"],
                   decisions=obj.get("decisions", ""), overrides=overrides)
+    agents, review = instructions(root, head, source, obj.get("agents"))
+    if review:
+        record["communication_review"] = review
     package = identity()
     config = dict(protocol=PROTOCOL, package=package, branch=branch, goal=obj["goal"],
                   roles=roles, migration=summary)
@@ -178,7 +184,6 @@ def prepare(root, source, obj, session):
     config["id"] = digest([config, record, tasks])[:32]
     outputs = {PROJECT: encode(config), RECORD: encode(record), GUIDE: guide(record)}
     outputs.update({task_path(k): encode(t) for k, t in tasks.items()})
-    agents = instructions(root, head, source, obj.get("agents"))
     if agents is not None:
         outputs["AGENTS.md"] = agents
     public(outputs)
@@ -188,6 +193,8 @@ def prepare(root, source, obj, session):
                 switch_agents=agents is not None, target=package["skill_release"],
                 pending={k: v["target"] for k, v in mapping.items() if v["target"]},
                 holds=[key for key, t in tasks.items() if t.get("hold")])
+    if review:
+        view["communication_review"] = review
     data = None
     if meta:
         data, heads = live(root, roles, meta, snapshot["routes"], session, obj.get("project_roots"))
@@ -325,8 +332,11 @@ def verify(root):
     missing = sorted(set(record["roles"]) - set(routes))
     clean(root)
     require(head == commit(root), "核对时 HEAD 改变")
-    return dict(verified=True, migration=rev, **info, rebind=missing, local_bindings_checked=not missing,
+    view = dict(verified=True, migration=rev, **info, rebind=missing, local_bindings_checked=not missing,
                 next="核验真实岗位及消息，按需 bind 后 recover" if missing else "核对原会话并确认交接，再派发")
+    if record.get("communication_review"):
+        view["communication_review"] = record["communication_review"]
+    return view
 
 
 def main(args):

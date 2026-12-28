@@ -28,18 +28,45 @@ def _changes(root):
     return counts
 
 
+def custom_rules(text, template):
+    """Exclude only the exact V2 suffix which migration is allowed to replace."""
+    marker = "## 必须遵守的规则"
+    suffix = template[template.index(marker):] if marker in template else ""
+    return text[:-len(suffix)] if suffix and text.endswith(suffix) else text
+
+
+def communication_review(before, after=None):
+    """Advisory only. Return bounded line references, never project text or permissions."""
+    locations = []
+    for label, text in (("原", before), ("新", after)):
+        numbers = []
+        for n, line in enumerate((text or "").splitlines(), 1):
+            if re.search(r"咨询席|研讨席|\bconsultation\b", line, re.I):
+                continue
+            if not re.search(r"回调|主动通知|主动收取|\b(?:callbacks?|pickup|notify\s+(?:the\s+)?PM)\b", line, re.I):
+                continue
+            if re.search(r"必须|务必|强制|禁止|不可|不得|不允许|无法|停派|停止|才可|"
+                         r"\b(?:must|shall|requires?|required|mandatory|cannot|stop|forbid|forbidden|never)\b",
+                         line, re.I):
+                numbers.append(f"L{n}")
+        if numbers:
+            locations.append(label + ",".join(numbers[:6]) + ("…" if len(numbers) > 6 else ""))
+    if locations:
+        return ("AGENTS.md " + " / ".join(locations) +
+                " 可能限制回调或收取。派发前核对项目约定与授权，禁止用 pickup 冒充或绕过必需回调。")
+
+
 def _agents(root):
     path = path_at(root, "AGENTS.md")
     if not path.exists():
-        return "absent"
+        return "absent", None
     require(path.is_file(), "请检查项目约定文件")
     text = path.read_text(encoding="utf-8")
     template = (BUNDLE / "assets/project-template/AGENTS.md").read_text(encoding="utf-8")
-    suffix = template[template.index("## 必须遵守的规则"):]
-    if text.endswith(suffix) and not re.search(r"docs/pm|\.agentdesk/runtime|AGENTDESK\.lock|AgentDesk V2|tasks\.yaml",
-                                               text[:-len(suffix)], re.I):
-        return "template"
-    return "review"
+    custom = custom_rules(text, template)
+    standard = custom != text and not re.search(
+        r"docs/pm|\.agentdesk/runtime|AGENTDESK\.lock|AgentDesk V2|tasks\.yaml", custom, re.I)
+    return ("template" if standard else "review"), communication_review(custom)
 
 
 def _pm_location(root):
@@ -80,7 +107,8 @@ def readiness(root: Path) -> dict:
                     "docs/pm/reports", "docs/pm/outbox").split("\0")
         reports = sum(f.startswith("docs/pm/reports/") and f.endswith(".md") for f in files)
         outbox = sum(f.startswith("docs/pm/outbox/") and f.endswith(".yaml") for f in files)
-        agents, pm, changes = _agents(root), _pm_location(root), _changes(root)
+        agents, review = _agents(root)
+        pm, changes = _pm_location(root), _changes(root)
     except (KeyError, ValueError, TypeError, AttributeError, OSError):
         raise ValueError("无法盘点，请核对 Git 配置、V2 版本、记录格式及文件类型") from None
 
@@ -96,7 +124,9 @@ def readiness(root: Path) -> dict:
     if reports > len(rows) or outbox > len(rows):
         steps.append("逐轮核对历史返工、交付和回执。")
     if agents == "review":
-        steps.append("保留业务约定，人工核对 AGENTS.md 并提供 V3 全文。")
+        steps.append("保留业务约定，核对 AGENTS.md，仍含旧流程时提供 V3 全文。")
+    if review:
+        steps.append(review)
     if pm != "control":
         steps.append("核实原 PM 会话身份和控制树目录。")
     steps.append("仅盘点，完成上述核对并冻结派发后再执行 preview。")

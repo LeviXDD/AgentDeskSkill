@@ -200,51 +200,95 @@ def source_ok(root, run, data, sha):
         return False
 
 
-def summary(root, head, tasks, data, recover=False, full=False):
+def _recover_delivery(root, t, data, row):
+    """Refine only the read-only action. A candidate never changes task phase."""
+    run = latest(t)
+    try:
+        if run.get("delivery"):
+            spec_frozen(root, t)
+            impl, paths, _ = inspect_report(root, t, row["report"])
+            require(impl == row["implementation"] and len(paths) == run["delivery"]["files"],
+                    "已收取实现或文件数不符")
+            row["next"] = "独立复核" if row["action"] == "review" else "核验实际集成"
+            return
+        candidates = candidate_reports(root, t)
+        row.update(base=run["base"], candidates=candidates)
+        if not candidates:
+            row["next"] = "核对原派发及进展，勿重派"
+            return
+        require(len(candidates) == 1, "报告冲突，不能自动选取")
+        spec_frozen(root, t)
+        inspect_report(root, t, candidates[0])
+        pending = data.get("callbacks", {}).get(run["ticket"])
+        if pending is not None:
+            require(pending["report"] == candidates[0], "本机回调与候选报告冲突")
+            row.update(action="verify_callback", next="核实原回调及提交现场，禁止覆盖回执")
+        elif source_ok(root, run, data, candidates[0]):
+            row.update(action="pickup", next="核实后收取")
+        else:
+            row.update(action="verify_source", next="核实原分支来源，勿重派")
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        row.update(action="investigate", error=str(e), next="保留现场排查，勿重派")
+
+
+def summary(root, head, tasks, data, recover=False, full=False, brief=False):
     rows = []
+    counts = Counter()
+    terminal = ("done", "cancelled", "superseded")
     for key, t in tasks.items():
         state = phase(t, data)
+        counts[state] += 1
+        if state in terminal and (brief or not full and len(tasks) > 20):
+            continue
         run = latest(t)
-        row = {"id": key, "role": t["spec"]["role"], "state": state, "goal": t["spec"]["goal"]}
-        if t.get("hold"):
-            row["hold"] = t["hold"]
+        spec = t["spec"]
+        row = {"id": key, "role": spec["role"]}
+        if not brief:
+            row.update(state=state, goal=spec["goal"])
+        if state not in terminal:
+            if spec.get("risk", "routine") != "routine":
+                row["risk"] = spec["risk"]
+            if "model_policy" in spec:
+                row["check_model"] = True
         if active(t) and not run.get("delivery"):
             row["ticket"] = run["ticket"]
-            if not ack(data, run):
-                row["next"] = "已预留，核实接单情况，禁止新派"
-            row["transport"] = "started" if ack(data, run) else (
+            started = ack(data, run)
+            row["action"] = "working" if started else "reserved"
+            if not started:
+                row["next"] = "核实原票据，勿重派"
+            row["transport"] = "started" if started else (
                 "sent" if data.get("sent", {}).get(run["ticket"]) else "unconfirmed")
             if recover:
-                candidates = candidate_reports(root, t)
-                row.update(base=run["base"], candidates=candidates,
-                           next="复核原会话、工作树及发送情况，禁止盲目重派")
-                if len(candidates) == 1:
-                    try:
-                        spec_frozen(root, t)
-                        inspect_report(root, t, candidates[0])
-                        row["next"] = ("核实后收取" if source_ok(root, run, data, candidates[0])
-                                       else "缺少原分支来源证明，核对保留引用")
-                    except ValueError as e:
-                        row["error"] = str(e)
-                elif candidates:
-                    row["error"] = "报告冲突，不能自动选取"
+                _recover_delivery(root, t, data, row)
         elif state == "ready":
             row["wait"] = reasons(root, head, t, tasks)
+            if row["wait"]:
+                row["action"] = "waiting"
+            elif "risk" in row:
+                row["action"] = "approval"
+            else:
+                row["action"] = "verify_model" if "check_model" in row else "dispatch"
         elif state in ("review", "integrating"):
             row.update(report=run["delivery"]["report"], implementation=run["delivery"]["implementation"])
+            row["action"] = "review" if state == "review" else "integrate"
             if recover:
-                try:
-                    inspect_report(root, t, row["report"])
-                    row["next"] = "独立复核" if state == "review" else "核验实际集成"
-                except ValueError as e:
-                    row["error"] = str(e)
+                _recover_delivery(root, t, data, row)
+        if t.get("hold"):
+            row["hold"] = t["hold"]
+            if not t.get("closed"):
+                row.update(action="held", next="核实解除条件后再恢复")
         rows.append(row)
-    counts = dict(Counter(r["state"] for r in rows))
-    if not full and len(rows) > 20:
-        rows = [r for r in rows if r["state"] not in ("done", "cancelled", "superseded")]
-    result = {"counts": counts, "tasks": rows, "requests": [k for k in data.get("requests", {})
-              if not any(t["spec"].get("request") == k for t in tasks.values())]}
+    actions = Counter(r["action"] for r in rows if "action" in r)
+    used = {t["spec"].get("request") for t in tasks.values()}
+    result = {"actions": dict(actions), "tasks": rows,
+              "requests": [k for k in data.get("requests", {}) if k not in used]}
+    if brief:
+        result["closed"] = {s: counts[s] for s in terminal if counts[s]}
+    else:
+        # Preserve the legacy count, which includes tasks needing approval or model checks.
+        ready = sum(actions[k] for k in ("dispatch", "approval", "verify_model"))
+        result.update(counts=dict(counts), ready_without_wait=ready, held=actions["held"])
     if recover:
-        result.update(local_records=bool(data.get("routes")), recheck=sorted({"PM"} | {r["role"] for r in rows if r["state"] not in ("done", "cancelled", "superseded")}),
+        result.update(local_records=bool(data.get("routes")), recheck=sorted({"PM"} | {r["role"] for r in rows if "action" in r}),
                       dirty=bool(git(root, "status", "--porcelain=v1")), reason="仅诊断，恢复派发前先核对真实会话与授权")
     return result
