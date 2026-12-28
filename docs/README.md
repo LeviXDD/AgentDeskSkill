@@ -1,18 +1,22 @@
 # AgentDesk 用户文档
 
-**新项目从 [AgentDesk V3](agentdesk-v3.md) 开始。** 以下章节保留 V2 的用法，已有项目优先服从各自锁定版本。
+## V3 · v0.3.0-beta.2
+
+| 我想做什么 | 从这里开始 |
+| --- | --- |
+| 安装、首次只读检查、授权岗位 | [安装和快速开始](../README.md#安装) |
+| 规划任务、收取交付、独立验收 | [V3 使用指南](agentdesk-v3.md) |
+| 检查安装包或回退本机入口 | [核验与回退](agentdesk-v3.md#核验安装与回退) |
+| 从中断处继续 | [恢复与对账](../skills/agentdesk/references/v3-recovery.md) |
+| 查看版本身份、实测结果和已知限制 | [发布说明](releases/v0.3.0-beta.2.md) |
+
+已有项目先读项目锁并保留对应的只读包。切换本机入口不会变更进行中的任务或迁移协议。
 
 ## V2 历史文档
 
-这套文档面向准备安装、采用或维护 AgentDesk 的项目负责人和开发团队。它解释“为什么这样设计、怎样开始、如何运行、出现问题时怎样恢复”。
+以下内容供 V2 项目维护者查阅。示例以 [v0.2.1-beta](https://github.com/LeviXDD/AgentDeskSkill/tree/v0.2.1-beta) 为主。请按项目锁使用对应只读包中的 `SKILL.md` 与 `references/`，并核对[已知一致性问题](10-sharing-and-portability.md#beta-已知一致性问题)。从 Git 标签检出的开发源码需要先构建和验证才能用于写入。
 
-Skill 自身的 `SKILL.md` 与 `references/` 是给 Agent 执行的低层协议；这里的文档是给人阅读的使用说明。`SKILL.md` 与其引用的协议文件共同构成规范来源。公开 beta 内部若出现不一致，不应挑选较宽松的解释；应采用更保守的门禁，并参考[已知一致性问题](10-sharing-and-portability.md#beta-已知一致性问题)。
-
-> 本分支依据的 V2 发布标签是 `v0.2.1-beta`，`v0.1.0-beta` 保留为旧版基线。tag 中的
-> development 源码不能直接充当可写 Stable 发布；必须先按发布文档构建并激活
-> 可验证的只读 bundle。
-
-## 推荐阅读路径
+## V2 推荐阅读路径
 
 ### 第一次接触 AgentDesk
 
@@ -37,7 +41,7 @@ Skill 自身的 `SKILL.md` 与 `references/` 是给 Agent 执行的低层协议�
 6. [版本隔离与安全升级](12-version-isolation-and-upgrades.md)
 7. [术语表](GLOSSARY.md)
 
-## 文档地图
+## V2 文档地图
 
 | 文档 | 回答的问题 |
 | --- | --- |
@@ -54,9 +58,9 @@ Skill 自身的 `SKILL.md` 与 `references/` 是给 Agent 执行的低层协议�
 | [咨询与圆桌研讨](11-consultation-and-roundtables.md) | 执行前怎样组织 0–3 席的只读咨询，怎样汇总分歧并等待 Owner 确认？ |
 | [版本隔离与安全升级](12-version-isolation-and-upgrades.md) | 怎样隔离稳定版与候选版，给项目锁版本，并在不中断活动任务的前提下升级？ |
 
-## 权威资料入口
+## V2 协议与工具
 
-- [Skill 主入口](../skills/agentdesk/SKILL.md)
+- [V2 兼容手册](../skills/agentdesk/references/v2.md)
 - [核心协议与状态机](../skills/agentdesk/references/protocol.md)
 - [数据模型、Schema 与模板](../skills/agentdesk/references/schemas-and-templates.md)
 - [事件、Outbox、消息与校验](../skills/agentdesk/references/events-outbox-and-validation.md)

@@ -1,5 +1,7 @@
 # 项目运行手册
 
+> 本页保留 V2 的历史流程。新项目请从 [V3 使用指南](agentdesk-v3.md) 开始，已有项目按各自的版本锁执行。
+
 AgentDesk 中有两类容易混淆的概念：
 
 - **采用级别**：Lite、Standard、Automated；

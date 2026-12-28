@@ -1,5 +1,7 @@
 # AgentDesk 术语表
 
+> 本页保留 V2 的历史流程。新项目请从 [V3 使用指南](agentdesk-v3.md) 开始，已有项目按各自的版本锁执行。
+
 | 术语 | 含义 |
 | --- | --- |
 | AgentDesk | 任务卡驱动的多 Agent 开发协议及其 Codex Skill 实现 |

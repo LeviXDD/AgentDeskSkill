@@ -78,7 +78,10 @@ class ReleaseSmokeTests(unittest.TestCase):
             self.assertTrue((REPO_ROOT / relative).is_file(), relative)
 
         readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn('release_tag="v0.2.1-beta"', readme)
+        self.assertIn('release_tag="v0.3.0-beta.2"', readme)
+        self.assertIn('source_commit="923e4f86dcfd6b0e8822ac81bd513ad70c4421ae"', readme)
+        self.assertIn('bundle_sha256="e3f931db49cbc4fea141a91c735559d1d3735a28ab6eacfc3b9b36b7df1a98c1"', readme)
+        self.assertIn('record["bundle"]["sha256"] != digest', readme)
         self.assertIn("--branch \"$release_tag\"", readme)
         self.assertIn("--source skills/agentdesk", readme)
         self.assertIn("--release-id \"$release_tag\"", readme)
@@ -134,12 +137,15 @@ class ReleaseSmokeTests(unittest.TestCase):
             content = document.read_text(encoding="utf-8")
             for block in re.findall(r"```bash\n(.*?)```", content, re.DOTALL):
                 if (
-                    'release_tag="v0.2.1-beta"' in block
+                    'release_tag="v0.3.0-beta.2"' in block
+                    or 'release_tag="v0.2.1-beta"' in block
                     or 'backup_path="$backup_root/agentdesk-legacy-backup"' in block
                 ):
                     selected_blocks.append((document, block))
 
-        self.assertEqual(5, len(selected_blocks))
+        # One shared V3 install, two historical V2 installs and a legacy backup.
+        self.assertEqual([1, 1, 2], [sum(path == doc for path, _ in selected_blocks)
+                                     for doc in documents])
         for document, block in selected_blocks:
             self.assertIn("(\n  set -eu\n", block, str(document))
             parsed = run("sh", "-n", "-c", block, cwd=REPO_ROOT)

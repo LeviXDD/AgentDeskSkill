@@ -1,5 +1,7 @@
 # AgentDesk V3 使用与验证
 
+[安装 v0.3.0-beta.2](../README.md#安装) · [发布说明与测量范围](releases/v0.3.0-beta.2.md) · [历史版本](README.md#v2-历史文档)
+
 这版适合在同一台 Mac 或 Linux 主机上，通过 Codex 的独立可见会话并行开发。只需要 Skill 随包脚本、Python 3.9+ 和 Git。没有单独的 AgentDesk 应用或后台进程。
 
 ## 直接和 PM 说
@@ -45,19 +47,45 @@ Worker 在自己的 Git 分支创建专属报告提交，路径例如 `.agentdes
 
 Git 公共目录的 `agentdesk-v3/<项目 ID>/runtime.json` 保存本机身份、接单、直派待办和消息回执，使用排他锁与原子替换。它不随项目提交。仅登记、尚未被 PM 纳入任务的临时需求需要本机记录或原会话对账。模型执行、授权、命令可信度、验收结论仍须由实际会话和审查人核实。脚本不发消息、不运行任务文本里的任意命令、不合并或部署。
 
-## 构建和回退
+## 核验安装与回退
 
-只从干净且已提交的 Skill 构建。以下命令在本仓库根目录运行，先选择未使用的版本名。使用已安装的只读包时，无须再运行。
+首次安装请运行[固定 Tag 安装命令](../README.md#安装)。下方只读检查在含有 `tools/` 的 AgentDeskSkill 仓库根目录执行。使用安装时相同的 `CODEX_HOME`。
 
 ```bash
-set -eu
-version=v0.3.0-beta.2
-release_dir="$HOME/.local/share/agentdesk/releases/$version"
-python3 -I tools/build_skill_release.py --source skills/agentdesk --destination "$release_dir" --release-id "$version"
-python3 -I tools/activate_skill_release.py --release-directory "$release_dir" --expected-release "$version" --dry-run
+(
+  set -eu
+  version=v0.3.0-beta.2
+  release_dir="$HOME/.local/share/agentdesk/releases/$version"
+  install_link="${CODEX_HOME:-$HOME/.codex}/skills/agentdesk"
+  python3 -IB tools/activate_skill_release.py \
+    --release-directory "$release_dir" --install-link "$install_link" \
+    --expected-release "$version" --dry-run
+  python3 -IB - "$install_link" "$release_dir" <<'PY'
+import pathlib, sys
+link, release = map(pathlib.Path, sys.argv[1:])
+if not link.is_symlink() or not link.samefile(release / "skills/agentdesk"):
+    raise SystemExit("The active Skill link points elsewhere")
+print(link.resolve())
+PY
+)
 ```
 
-确认只读包身份和原安装链接后，去掉最后一行的 `--dry-run` 进行本机切换。若要恢复旧的全局入口，将最后一行的目录和版本换成已保留的原发布包，先预检再切换。激活不会迁移任何项目。发布清单的 default_protocol 选择 V3，原 protocol_version 和 schema_set 继续供 V2 兼容工具使用。V3 的项目配置单独锁定整包身份。
+将 `release_id`、`source_commit` 和 `bundle_sha256` 与[发布身份](releases/v0.3.0-beta.2.md#发布身份)对照。预检显示 `activated: false` 表示未切换链接。若当前指向其他版本，先确认正在执行的项目和原包位置。
+
+**回退本机入口**时，将下面的版本换成实际保留的只读包。预检后核对当前链接和目标版本。确认后再去掉最后的 `--dry-run` 执行一次，在新会话中核验。保留所有已锁定的包。
+
+```bash
+(
+  set -eu
+  previous=v0.3.0-beta.1
+  python3 -IB tools/activate_skill_release.py \
+    --release-directory "$HOME/.local/share/agentdesk/releases/$previous" \
+    --install-link "${CODEX_HOME:-$HOME/.codex}/skills/agentdesk" \
+    --expected-release "$previous" --dry-run
+)
+```
+
+**项目版本保持不变。** V3 的 `.agentdesk/project.json` 锁定版本、提交和摘要。V2 沿用 `docs/pm/AGENTDESK.lock.json`。发现原包缺失先恢复可信原包，不重新初始化。构建清单的 `default_protocol` 指向 V3，`protocol_version` 和 `schema_set` 供 V2 兼容工具使用。
 
 ## 回归
 
