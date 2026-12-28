@@ -148,6 +148,20 @@ def _text(field):
     return isinstance(field, str) and field.strip() == field and field.isprintable() and bool(field)
 
 
+def _empty_launch_refs(launch):
+    # Codex may checkpoint a completely empty launch tree between turns.
+    # Accept only direct references to the canonical empty tree, never commits.
+    checkpoint = re.compile(r"refs/codex/turn-diffs/checkpoints/[0-9a-f]{64}/[0-9a-f]{64}/"
+                            r"[0-9]{13}/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+    rows = git(launch, "for-each-ref", "--format=%(refname)%09%(objecttype)%09%(objectname)%09%(symref)")
+    for row in rows.splitlines():
+        name, kind, oid, symbolic = row.split("\t")
+        if (not checkpoint.fullmatch(name) or symbolic or kind != "tree"
+                or oid != "4b825dc642cb6eb9a060e54bf8d69288fbee4904"):
+            return False
+    return True
+
+
 def pm_anchor(root, host_cwd, project_roots):
     """V2 only: an empty host launch repo is distinct from the PM's actual control tree.
 
@@ -164,7 +178,7 @@ def pm_anchor(root, host_cwd, project_roots):
             or not (root / ".git").is_dir() or not (launch / ".git").is_dir()
             or {p.name for p in launch.iterdir()} != {".git"}
             or _repository(launch) != (launch, launch / ".git")
-            or git(launch, "for-each-ref") or git(launch, "rev-list", "--all", "-1")
+            or not _empty_launch_refs(launch) or git(launch, "rev-list", "--all", "-1")
             or git(launch, "ls-files", "-z")
             or git(launch, "worktree", "list", "--porcelain", "-z").count("worktree ") != 1):
         raise ValueError("PM 启动目录不是独立空仓库，禁止跨仓绑定")

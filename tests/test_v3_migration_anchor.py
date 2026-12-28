@@ -61,6 +61,27 @@ class Anchor(unittest.TestCase):
         with self.assertRaises(ValueError):
             live(self.root, self.role, self.meta, self.meta, str(uuid.uuid4()), self.roots)
 
+    def test_only_empty_codex_turn_checkpoints(self):
+        ref = "refs/codex/turn-diffs/checkpoints/" + "a"*64 + "/" + "b"*64 + "/1234567890123/" + self.session
+        empty = flow.git(self.launch, "write-tree")
+        flow.git(self.launch, "update-ref", ref, empty)
+        self.check()
+        self.assertEqual(flow.git(self.launch, "rev-parse", ref), empty)
+        other = ref + "-extra"
+        flow.git(self.launch, "update-ref", other, empty)
+        with self.assertRaises(ValueError):
+            self.check()
+        flow.git(self.launch, "update-ref", "-d", other, empty)
+        path = self.launch / "file"
+        path.write_text("fixture")
+        flow.git(self.launch, "add", "file")
+        content = flow.git(self.launch, "write-tree")
+        flow.git(self.launch, "rm", "--cached", "-q", "file")
+        path.unlink()
+        flow.git(self.launch, "update-ref", ref, content, empty)
+        with self.assertRaises(ValueError):
+            self.check()
+
     def test_worker_cannot_use_a_separate_repository(self):
         worker = self.launch.parent / "worker"
         flow.repository(worker)
