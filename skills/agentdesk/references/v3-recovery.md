@@ -11,3 +11,5 @@
 7. block T001 传 reason、owner、until 记录阻塞。核对解除凭据后 resume T001 传 reason。确需关闭失效任务，先确认旧岗位已停工并保留成果。cancel 传 reason，在途另传 stopped 为 true；supersede 另传 replacement 指向新任务。被 E2E 或上游依赖阻塞时，只暂停相关工作。
 
 批量 plan、stage、pickup 或 finish 可能仅完成部分步骤。先核对每张卡的实际阶段及分支，已提交的卡和票据原地续办，已收取用 inspect，已集成只复核。若提交中断，先查 git status、暂存差异和 HEAD。只处理已核实的单条记录，保留无关文件与原始提交；无法证明来源时停止写入。主机无法继续调度时向用户说明恢复点。
+
+迁移项目的 `history` 单列 V2 历史。迁移中断或缺档时先按[迁移与回退](migration-v2-v3.md)核验源基线、岗位和交接清单。旧票据、授权与传输回执不能用于新轮次。

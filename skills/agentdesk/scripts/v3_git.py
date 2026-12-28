@@ -97,7 +97,7 @@ def _check_path(path, *, control=True):
             or any(part in {"", ".", ".."} for part in path.removesuffix("/").split("/"))):
         raise ValueError(f"invalid repository path {path!r}; use exact files or directory/")
     parts = _key(path).split("/")
-    if control and (_CONTROL.intersection(parts) or parts[:2] == ["docs", "pm"]):
+    if control and (_CONTROL.intersection(parts) or parts[:2] in (["docs", "pm"], ["docs", "agentdesk-history"])):
         raise ValueError(f"protected control path: {path}")
 
 

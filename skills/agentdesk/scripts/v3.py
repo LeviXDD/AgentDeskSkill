@@ -346,7 +346,16 @@ def main(a):
         if op in ("plan", "stage", "pickup", "inspect", "finish"):
             return pm_action(root, head, config, tasks, data, a, obj)
         if op in ("status", "recover"):
-            return summary(root, head, tasks, data, op == "recover", a.full)
+            view = summary(root, head, tasks, data, op == "recover", a.full)
+            if "migration" in config:
+                view["history"] = config["migration"]
+                view["held"] = sum(bool(t.get("hold")) and not t.get("closed") for t in tasks.values())
+                view["ready_without_wait"] = sum(
+                    r["state"] == "ready" and not r.get("ticket") and not r.get("wait")
+                    for r in view["tasks"])
+                if op == "recover":
+                    view["recheck"] = sorted(config["roles"])
+            return view
         if op == "show":
             t = tasks[a.key]
             return {"task": t, "state": phase(t, data)}

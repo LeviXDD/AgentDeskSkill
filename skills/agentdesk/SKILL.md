@@ -5,7 +5,7 @@ description: "仅在用户明确调用 $agentdesk 或指定 AgentDesk Skill 时�
 
 # AgentDesk
 
-普通开发、维护本 Skill、发现项目记录均不启动编排。先讨论就只讨论，明确要求多视角时才读[咨询](references/v3-consult.md)。
+明确要求从 V2 升级到 V3 时读[迁移](references/migration-v2-v3.md)，默认只预演。普通开发、维护本 Skill、发现项目记录均不启动编排。先讨论就只讨论，明确要求多视角时才读[咨询](references/v3-consult.md)。
 
 执行用 `python3 -IB <本包>/scripts/v3.py 命令`，在对应 Git 根目录运行。第一轮可并读项目约定、`detect`、Git 状态与 HEAD。新项目和 PM 规划读[调度](references/v3-pm.md)，旧版、包不符或单独接入读[接入](references/v3-setup.md)。已有 V3 按锁定的只读包执行。用 `--data` 传 JSON 对象或 `-` 读标准输入，写操作和私有查询用 `--session` 传本人真实会话 ID。
 
