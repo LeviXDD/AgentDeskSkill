@@ -225,8 +225,11 @@ def group(root, head, config, tasks, data, a, items, transition):
         head = save(root, head, task_path(key), t, name + " " + key)
     if op == "review":
         return {"head": head, "states": rows}
-    return {"items": {key: inspect(root, head, config, tasks, data, key, a.full, a.brief)
-                      for key in items}}
+    result = {"items": {key: inspect(root, head, config, tasks, data, key, a.full, a.brief)
+                        for key in items}}
+    if a.prepare:
+        result["collected_head"] = head
+    return result
 
 
 def finish(root, head, config, tasks, data, obj, integrate):

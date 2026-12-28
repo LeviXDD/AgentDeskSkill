@@ -200,7 +200,7 @@ def source_ok(root, run, data, sha):
         return False
 
 
-def _recover_delivery(root, t, data, row):
+def _recover_delivery(root, head, t, data, row):
     """Refine only the read-only action. A candidate never changes task phase."""
     run = latest(t)
     try:
@@ -209,7 +209,14 @@ def _recover_delivery(root, t, data, row):
             impl, paths, _ = inspect_report(root, t, row["report"])
             require(impl == row["implementation"] and len(paths) == run["delivery"]["files"],
                     "已收取实现或文件数不符")
-            row["next"] = "独立复核" if row["action"] == "review" else "核验实际集成"
+            require(not ancestor(root, row["report"], head), "控制历史混入报告，保全现场")
+            if row["action"] == "review":
+                row["next"] = "独立复核"
+            else:
+                # Reachability alone is never evidence of a successful regression.
+                row["contains_implementation"] = ancestor(root, impl, head)
+                row["next"] = ("核实代码与组合回归，勿重复合并" if row["contains_implementation"]
+                               else "核对授权与未合入实现")
             return
         candidates = candidate_reports(root, t)
         row.update(base=run["base"], candidates=candidates)
@@ -259,7 +266,7 @@ def summary(root, head, tasks, data, recover=False, full=False, brief=False):
             row["transport"] = "started" if started else (
                 "sent" if data.get("sent", {}).get(run["ticket"]) else "unconfirmed")
             if recover:
-                _recover_delivery(root, t, data, row)
+                _recover_delivery(root, head, t, data, row)
         elif state == "ready":
             row["wait"] = reasons(root, head, t, tasks)
             if row["wait"]:
@@ -272,7 +279,7 @@ def summary(root, head, tasks, data, recover=False, full=False, brief=False):
             row.update(report=run["delivery"]["report"], implementation=run["delivery"]["implementation"])
             row["action"] = "review" if state == "review" else "integrate"
             if recover:
-                _recover_delivery(root, t, data, row)
+                _recover_delivery(root, head, t, data, row)
         if t.get("hold"):
             row["hold"] = t["hold"]
             if not t.get("closed"):

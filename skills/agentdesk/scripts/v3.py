@@ -26,7 +26,8 @@ from v3_tasks import (accepted, ack, active, candidate_reports, inspect_report, 
                       prepare, review, source_ok, spec_frozen, spec_ok, summary)
 
 READ = ("inspect", "detect", "status", "recover", "show", "offer", "inbox")
-PM = ("plan", "stage", "pickup", "finish", "bind", "team", "note", "task", "revise", "dispatch", "sent", "collect", "review", "integrate",
+REVIEW_OPS = ("prepare-review", "cleanup-review", "merge-reviewed")
+PM = REVIEW_OPS + ("plan", "stage", "pickup", "finish", "bind", "team", "note", "task", "revise", "dispatch", "sent", "collect", "review", "integrate",
       "block", "resume", "cancel", "supersede")
 WORKER = ("start", "deliver", "request")
 
@@ -348,11 +349,33 @@ def change(root, head, config, tasks, data, a, obj, *, tested_head=None, defer=F
     return result
 
 
+def prepare_collected(root, head, config, tasks, data, rows):
+    """Only prepare eligible deliveries. Collection stays committed if setup is interrupted."""
+    import v3_trees
+    reports = {}
+    for key, row in rows.items():
+        if (not row.get("issues") and not row.get("truncated") and row.get("source_ok")
+                and not row.get("hold") and row.get("state") == "review"):
+            reports[key] = row["report"]
+    if reports:
+        require(commit(root) == head, "收取后基线变化，先恢复")
+        result = v3_trees.manage(root, head, config, tasks, data, reports, cleanup=False)
+        for key in reports:
+            rows[key]["review_cwd"] = result["items"][key]["cwd"]
+
+
 def pm_action(root, head, config, tasks, data, a, obj):
     authorize(root, data, "PM", a.session, config["roles"])
     op = a.command
     require(a.via == "pickup" and not a.report and (op == "pickup" or not a.ticket),
             "批处理不接收回调或额外执行参数")
+    if op in REVIEW_OPS:
+        require(not a.key and not a.full and obj, "仅接受非空批量操作对象")
+        if op == "merge-reviewed":
+            import v3_merge
+            return v3_merge.merge(root, head, config, tasks, data, obj)
+        import v3_trees
+        return v3_trees.manage(root, head, config, tasks, data, obj, cleanup=op == "cleanup-review")
 
     def transition(base, state, name, key, payload, *, ticket=None, report=None, defer=False):
         args = copy(a)
@@ -362,7 +385,10 @@ def pm_action(root, head, config, tasks, data, a, obj):
 
     if op in ("sent", "pickup", "review") and not a.key:
         require(not a.ticket, "批量操作逐卡提供票据或报告")
-        return batch.group(root, head, config, tasks, data, a, obj, transition)
+        result = batch.group(root, head, config, tasks, data, a, obj, transition)
+        if a.prepare:
+            prepare_collected(root, result.pop("collected_head"), config, tasks, data, result["items"])
+        return result
     if op == "plan":
         return batch.plan(root, head, config, tasks, data, a, obj)
     if op == "stage":
@@ -380,7 +406,10 @@ def pm_action(root, head, config, tasks, data, a, obj):
             return transition(base, data, "integrate", key, {"evidence": item["evidence"]},
                               report=item["report"])
         head = batch.finish(root, head, config, tasks, data, obj, integrate)
-    return inspect(root, head, config, tasks, data, a.key, a.full, a.brief)
+    result = inspect(root, head, config, tasks, data, a.key, a.full, a.brief)
+    if a.prepare:
+        prepare_collected(root, head, config, tasks, data, {a.key: result})
+    return result
 
 
 def main(a):
@@ -416,7 +445,7 @@ def main(a):
             if op not in READ:
                 clean(root)
         tasks = tasks_at(root, head)
-        if op in ("plan", "stage", "pickup", "inspect", "finish") or (op in ("sent", "review") and not a.key):
+        if op in REVIEW_OPS + ("plan", "stage", "pickup", "inspect", "finish") or (op in ("sent", "review") and not a.key):
             return pm_action(root, head, config, tasks, data, a, obj)
         if op in ("status", "recover"):
             view = summary(root, head, tasks, data, op == "recover", a.full, brief=a.brief)
@@ -450,12 +479,14 @@ def cli():
     p.add_argument("--apply", action="store_true", help="Apply init or plan")
     p.add_argument("--reconnect", action="store_true", help="Restore verified Worker after lost local records")
     p.add_argument("--brief", action="store_true", help="Compact status, recovery or review evidence")
+    p.add_argument("--prepare", action="store_true", help="Also prepare clean detached review trees after pickup")
     p.add_argument("--reply", action="store_true", help="Private unsent reply draft for directly dispatched deliver")
     p.add_argument("--full", action="store_true", help="Include completed history in long summaries")
     p.add_argument("--recover-from", help="Reconciled delivery ref after loss of original local branch or records")
     p.add_argument("--takeover", action="store_true", help="Explicitly approved reconciled binding change")
     a = p.parse_args()
     try:
+        require(not a.prepare or a.command == "pickup", "仅 pickup 可同时准备验收树")
         require(not a.reply or a.command == "deliver", "仅 deliver 可准备回调草稿")
         require(not a.brief or (not a.full and a.command in ("status", "recover", "inspect", "pickup", "finish")),
                 "--brief 用于 status、recover、inspect、pickup 或 finish，不能与 --full 同用")
@@ -469,7 +500,7 @@ def cli():
             CompatibilityError) as e:
         message = f"缺少字段或记录 {e}" if isinstance(e, KeyError) else str(e)
         error = {"error": message}
-        if (a.apply or a.command in ("stage", "pickup", "finish") or
+        if (a.apply or a.command in REVIEW_OPS + ("stage", "pickup", "finish") or
                 (a.command in ("sent", "review") and not a.key)):
             error["next"] = "检查 git status 与工作树。已有记录先 recover，逐项续办，禁止盲重试"
         print(json.dumps(error, ensure_ascii=False), file=sys.stderr)
