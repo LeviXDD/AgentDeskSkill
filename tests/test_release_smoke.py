@@ -178,6 +178,8 @@ class ReleaseSmokeTests(unittest.TestCase):
             "scripts/v3.py",
             "scripts/v3_pm.py",
             "scripts/v3_check.py",
+            "scripts/v3_focus.py",
+            "scripts/v3_submit.py",
             "scripts/v3_inspect.py",
             "scripts/v3_git.py",
             "scripts/v3_runtime.py",

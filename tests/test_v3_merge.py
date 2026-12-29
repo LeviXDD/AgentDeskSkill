@@ -31,8 +31,26 @@ class ReviewedMerge(unittest.TestCase):
             if hidden and role == "BE":
                 self.implement(role, "outside")
                 flow.git(self.trees[role], "revert", "--no-edit", "HEAD")
-            self.implement(role, paths[role])
-            reports[key] = self.deliver(role, key, ticket)
+            impl = self.implement(role, paths[role])
+            if hidden and role == "BE":
+                # New workers refuse this before delivery. Also exercise the independent
+                # PM guard with a manually constructed, otherwise valid legacy report.
+                self.command("start", key, "--ticket", ticket, role=role, reject=True)
+                self.deliver(role, key, ticket, reject=True)
+                tree = self.trees[role]
+                file = tree / ".agentdesk/deliveries" / (key + "-a1.json")
+                self.assertFalse(file.exists())
+                file.parent.mkdir(exist_ok=True)
+                card = json.loads((tree / ".agentdesk/tasks" / (key + ".json")).read_text())
+                file.write_text(json.dumps(dict(task=key, revision=card["revision"], role=role,
+                    ticket=ticket, base=flow.git(tree, "rev-parse", "HEAD~3"), implementation=impl,
+                    result=dict(summary="legacy", evidence=["case"], checks={"unit":"pass: fixture"},
+                                risks=[], model="test"))))
+                flow.git(tree, "add", "--", str(file.relative_to(tree)))
+                flow.git(tree, "commit", "-qm", "legacy fixture")
+                reports[key] = flow.git(tree, "rev-parse", "HEAD")
+            else:
+                reports[key] = self.deliver(role, key, ticket)
         self.command("pickup", data=tickets)
         if review:
             self.command("review", data={key: dict(report=report, decision="accept",

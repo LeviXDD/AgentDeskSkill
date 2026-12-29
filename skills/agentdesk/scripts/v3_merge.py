@@ -6,21 +6,15 @@ from pathlib import Path
 import subprocess
 
 import v3_runtime as rt
-from v3_git import _changes, ancestor, commit, git, overlap, verify_changes
+from v3_git import _changes, ancestor, commit, git, overlap, check_history, verify_tip
 from v3_store import nonempty, path_at, require
 from v3_tasks import accepted, ack, candidate_reports, latest, phase, reasons, spec_ok
 
 
 def _ready(tree, branch, tip):
-    directory = Path(git(tree, "rev-parse", "--absolute-git-dir"))
-    pending = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply",
-               "rebase-merge", "sequencer", "BISECT_START", "index.lock")
-    require(not any((directory / name).exists() for name in pending)
-            and not git(tree, "status", "--porcelain=v1", "--untracked-files=all",
-                        "--ignore-submodules=none")
-            and all(row.startswith("H ") for row in git(tree, "ls-files", "-v", "-z").split("\0") if row)
-            and git(tree, "symbolic-ref", "HEAD") == branch and commit(tree) == tip,
-            "工作树、索引、分支或提交已变动，停止合并并核实现场")
+    verify_tip(tree, branch, tip)
+    require(not git(tree, "status", "--porcelain=v1", "--untracked-files=all",
+                    "--ignore-submodules=none"), "工作树已变动，停止合并并核实现场")
 
 
 def _source(root, config, data, t, report):
@@ -50,15 +44,7 @@ def _preflight(root, head, config, tasks, data, t, report):
     require(ancestor(root, base, head) and not ancestor(root, report, head), "控制基线或报告历史异常")
     _source(root, config, data, t, report)
 
-    # A clean net diff can still hide a reverted out-of-scope commit or a side branch.
-    previous = base
-    for row in git(root, "rev-list", "--reverse", "--parents", base + ".." + impl, "--").splitlines():
-        sha, *parents = row.split()
-        require(parents == [previous], "仅支持从冻结基线开始的线性实现")
-        if previous != base or sha != impl:
-            verify_changes(root, previous, sha, spec["paths"], spec.get("blocked", []))
-        previous = sha
-    require(previous == impl, "实现历史不完整")
+    check_history(root, base, impl, spec["paths"], spec.get("blocked", []))
     included = ancestor(root, impl, head)
     changes = {path: status for status, path in _changes(root, base, impl)}
     if not included:

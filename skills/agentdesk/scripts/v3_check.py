@@ -5,7 +5,9 @@ Use python3 -IB /trusted/package/scripts/v3_check.py [OPTIONS] -- PROGRAM [ARG .
 Review PROGRAM, arguments and project code first. Keep host approval scoped to that exact
 invocation. Keep trusted checks in the original process group. Never feed card or report
 text into argv. Use the host sandbox and review coverage independently. A failure tail
-can contain private data. This helper writes no records.
+can contain private data. This helper writes no records. --working is for development
+at the repository root only. It compares Git-visible regular files and the index at
+both endpoints, not ignored files, external dependencies or transient changes.
 """
 from __future__ import annotations
 
@@ -17,6 +19,7 @@ import os
 import re
 import selectors
 import signal
+import stat
 import subprocess
 import time
 
@@ -117,10 +120,10 @@ class TestSummary:
         return counts, None
 
 
-def capture(argv, timeout, *, git=False, summary=None):
+def capture(argv, timeout, *, git=False, summary=None, limit=4096):
     """Stream combined output. Retain only a small Git header or diagnostic tail."""
     digest = hashlib.sha256()
-    size, sample = 0, b""
+    size, sample = 0, bytearray()
     started = time.monotonic()
     deadline = started + timeout
     timed_out = False
@@ -142,7 +145,11 @@ def capture(argv, timeout, *, git=False, summary=None):
                 digest.update(chunk)
                 if summary:
                     summary.feed(chunk)
-                sample = (sample + chunk)[:4096] if git else (sample + chunk)[-2048:]
+                if git:
+                    if len(sample) < limit:
+                        sample.extend(chunk[:limit - len(sample)])
+                else:
+                    sample = (sample + chunk)[-2048:]
             # A command may close both streams long before it exits.
             proc.wait(timeout=deadline - time.monotonic())
         except subprocess.TimeoutExpired:
@@ -155,14 +162,75 @@ def capture(argv, timeout, *, git=False, summary=None):
                     os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait()
     return dict(exit=proc.returncode, ms=round((time.monotonic() - started) * 1000),
-                bytes=size, sha256=digest.hexdigest()), sample, timed_out
+                bytes=size, sha256=digest.hexdigest()), bytes(sample), timed_out
 
 
-def snapshot():
-    """One read-only query covers HEAD, branch, index, tracked and untracked files."""
+GIT = ["git", "--no-pager", "--no-optional-locks", "--no-replace-objects",
+       "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"]
+
+
+def file_digest(path):
+    """Do not follow links in any component or block on a replaced file."""
+    parts = path.split(b"/")
+    if any(part in (b"", b".", b"..") for part in parts):
+        raise ValueError("invalid working path")
+    directory = os.open(".", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in parts[:-1]:
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        entry = os.stat(parts[-1], dir_fd=directory, follow_symlinks=False)
+        if not stat.S_ISREG(entry.st_mode) or entry.st_nlink != 1:
+            raise ValueError("not a private regular file")
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        fd = os.open(parts[-1], flags, dir_fd=directory)
+    finally:
+        os.close(directory)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if not os.path.samestat(info, entry) or info.st_nlink != 1:
+            raise ValueError("replaced working file")
+        digest = hashlib.sha256(str(info.st_mode).encode() + b"\0")
+        for chunk in iter(lambda: stream.read(131072), b""):
+            digest.update(chunk)
+        end = os.fstat(fd)
+        if (info.st_size, info.st_ctime_ns) != (end.st_size, end.st_ctime_ns):
+            raise ValueError("unstable working file")
+        return digest.digest()
+
+
+def worktree_digest(status_hash):
+    """Include index object IDs and raw bytes, even if porcelain status stays 'M'."""
+    def read(*args):
+        result, data, expired = capture([*GIT, *args], 30, git=True, limit=8 << 20)
+        if expired or result["exit"] or result["bytes"] != len(data):
+            raise ValueError("incomplete working inventory")
+        return data
+    if read("rev-parse", "--show-prefix") != b"\n":
+        raise ValueError("run --working from the repository root")
+    listing = read("ls-files", "-v", "--stage", "--others", "--exclude-standard", "-z")
+    digest = hashlib.sha256(status_hash.encode())
+    for item in listing.split(b"\0"):
+        if not item:
+            continue
+        tracked = re.fullmatch(rb"H 100(?:644|755) [0-9a-f]+ 0\t(.+)", item, re.S)
+        if not tracked and not item.startswith(b"? "):
+            raise ValueError("unsupported index entry")
+        digest.update(item + b"\0")
+        try:
+            digest.update(b"F" + file_digest(tracked[1] if tracked else item[2:]))
+        except FileNotFoundError:
+            if not tracked:
+                raise
+            digest.update(b"D")  # unstaged deletion
+    return digest.hexdigest()
+
+
+def snapshot(working=False):
+    """Capture HEAD and status. Worker self-checks also bind raw file and index contents."""
     status, header, expired = capture([
-        "git", "--no-pager", "--no-optional-locks", "--no-replace-objects",
-        "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch",
+        *GIT, "status", "--porcelain=v2", "--branch",
         "--no-ahead-behind", "--no-renames", "--ignore-submodules=none",
         "--untracked-files=normal", "-z",
     ], 30, git=True)
@@ -174,16 +242,21 @@ def snapshot():
             or len(fields) < 3 or not fields[1].startswith(b"# branch.head ")):
         raise ValueError("missing Git HEAD")
     dirty = status["bytes"] > len(header) or any(f and not f.startswith(b"# ") for f in fields)
-    return {"head": oid.decode("ascii"), "dirty": dirty}, fields[1]
+    state = {"head": oid.decode("ascii"), "dirty": dirty}
+    if working:
+        state["worktree_sha256"] = worktree_digest(status["sha256"])
+    return state, fields[1]
 
 
-def check(argv, timeout, *, expect_head=None, output_format="raw"):
+def check(argv, timeout, *, expect_head=None, output_format="raw", working=False):
     result = dict(ok=False, exit=None, before=None, after=None)
+    if working:
+        result["working"] = True
     try:
-        result["before"], branch = snapshot()
+        result["before"], branch = snapshot(working)
     except (OSError, ValueError):
         return 2, dict(result, error="git_before")
-    if result["before"]["dirty"]:
+    if result["before"]["dirty"] and not working:
         return 2, dict(result, error="dirty_before")
     if expect_head and result["before"]["head"] != expect_head:
         return 2, dict(result, error="head_mismatch")
@@ -194,7 +267,7 @@ def check(argv, timeout, *, expect_head=None, output_format="raw"):
         return 2, dict(result, error="process", errno=exc.errno)
     result.update(stats)
     try:
-        result["after"], current = snapshot()
+        result["after"], current = snapshot(working)
         if current != branch:
             result["error"] = "branch_changed"
         elif result["after"] != result["before"]:
@@ -226,7 +299,9 @@ def interrupt(signum, frame):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--brief", action="store_true",
-                        help="On success, show the identical clean snapshots once as head and dirty.")
+                        help="On success, show the identical snapshots once.")
+    parser.add_argument("--working", action="store_true",
+                        help="Worker self-check only. Allow stable uncommitted edits, never PM acceptance.")
     parser.add_argument("--expect-head", type=str.lower, metavar="SHA",
                         help="Refuse to launch unless HEAD matches this full commit ID.")
     parser.add_argument("--format", choices=("raw", "node", "unittest"), default="raw",
@@ -247,7 +322,7 @@ def main():
     signal.signal(signal.SIGTERM, interrupt)
     signal.signal(signal.SIGHUP, interrupt)
     code, result = check(args.command[1:], args.timeout, expect_head=args.expect_head,
-                         output_format=args.format)
+                         output_format=args.format, working=args.working)
     if args.brief and result["ok"]:
         result.update(result.pop("before"))
         del result["after"]

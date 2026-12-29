@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import re
 import subprocess
 import unicodedata
@@ -168,3 +169,27 @@ def verify_delivery(root, base, report_sha, report_path, allowed, blocked=()) ->
         raise ValueError("delivery commit must add only its new report")
     changes = verify_changes(root, base, implementation, allowed, blocked)
     return implementation, blob(root, report_sha, report_path), changes
+
+
+def verify_tip(root, branch, head):
+    directory = Path(git(root, "rev-parse", "--absolute-git-dir"))
+    pending = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply",
+               "rebase-merge", "sequencer", "BISECT_START", "index.lock")
+    if not (branch.startswith("refs/heads/") and git(root, "symbolic-ref", "HEAD") == branch
+            and commit(root) == head and not any(os.path.lexists(directory / name) for name in pending)
+            and all(r.startswith("H ") for r in git(root, "ls-files", "-v", "-z").split("\0") if r)):
+        raise ValueError("分支、HEAD、索引或 Git 操作状态异常，保留现场核实")
+
+
+def check_history(root, base, head, allowed, blocked):
+    # A reverted foreign change or a merge can disappear from the net diff.
+    prev = _sha(base)
+    _sha(head)
+    for row in git(root, "rev-list", "--reverse", "--parents", base + ".." + head, "--").splitlines():
+        sha, *parents = row.split()
+        if parents != [prev]:
+            raise ValueError("实现历史必须从冻结基线线性延续")
+        verify_changes(root, prev, sha, allowed, blocked)
+        prev = sha
+    if prev != head:
+        raise ValueError("实现历史不完整")

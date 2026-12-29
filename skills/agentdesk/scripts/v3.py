@@ -15,7 +15,8 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_compatibility import CompatibilityError
-from v3_git import git, ancestor, commit, blob, verify_changes
+from v3_git import git, ancestor, commit, blob, verify_changes, verify_tip, check_history
+from v3_focus import focus
 import v3_runtime as rt
 import v3_pm as batch
 from v3_inspect import inspect
@@ -29,7 +30,7 @@ READ = ("inspect", "detect", "status", "recover", "show", "offer", "inbox")
 REVIEW_OPS = ("prepare-review", "cleanup-review", "merge-reviewed")
 PM = REVIEW_OPS + ("plan", "stage", "pickup", "finish", "bind", "team", "note", "task", "revise", "dispatch", "sent", "collect", "review", "integrate",
       "block", "resume", "cancel", "supersede")
-WORKER = ("start", "deliver", "request")
+WORKER = ("start", "submit", "deliver", "request")
 
 
 def init(root, apply, payload):
@@ -135,19 +136,21 @@ def worker(root, a, obj, config, t, data):
     if seen:
         require(seen["thread"] == a.session and seen["branch"] == branch, "接单后执行身份变化")
     if a.command == "start":
+        require(not candidate_reports(root, t), "已有候选报告，交由 PM 核验，不得重新接单")
         if not seen:
-            clean(root)
-            require(not candidate_reports(root, t), "已有候选报告，交由 PM 核验，不得重新接单")
             if a.reconnect:
                 require(nonempty(obj.get("evidence")), "重连需要原执行核对依据")
-                verify_changes(root, run["base"], head, spec["paths"], spec.get("blocked", []))
             else:
                 require(head == run["base"], "必须从派发基线开始，发现其他提交请先对账")
+        context = focus(root, t, config["roles"], head, bool(seen or a.reconnect))
+        verify_tip(root, branch, head)
+        if not seen:
+            clean(root)
             # Reconnecting cannot reconstruct a lost direct transport identity.
             origin = None if a.reconnect else rt.route(data, "PM")["thread"]
             data.setdefault("acks", {})[a.ticket] = dict(thread=a.session, branch=branch, pm=origin, at=now())
             rt.write(root, config["id"], data)
-        result = {"id": t["id"], "state": "working", "duplicate": bool(seen), "spec": spec}
+        result = {"id": t["id"], "state": "working", "duplicate": bool(seen), "spec": spec, "context": context}
         if len(t["runs"]) > 1:
             prior = t["runs"][-2]
             if prior.get("review", {}).get("decision") == "return":
@@ -157,17 +160,29 @@ def worker(root, a, obj, config, t, data):
         return result
     require(seen, "缺少接单记录，请先恢复")
     known = candidate_reports(root, t)
+    if a.command == "submit":
+        require(not known, "已有候选报告，交由 PM 核验")
+        from v3_submit import submit
+        return submit(root, t, run, head, branch, obj)
     if known:
         require(known == [head], "已有不同交付，请核实原报告，禁止覆盖")
         impl, _, result = inspect_report(root, t, head)
         require(result == obj, "已有不同交付，请核实原报告，禁止覆盖")
-        return delivery_reply(a, data, t, head, impl, duplicate=True)
+        check_history(root, run["base"], impl, spec["paths"], spec.get("blocked", []))
+        verify_tip(root, branch, head)
+        clean(root)
+        return delivery_reply(a, data, t, head, impl, duplicate=True, clean=True)
+    check_history(root, run["base"], head, spec["paths"], spec.get("blocked", []))
+    verify_tip(root, branch, head)
     changes = verify_changes(root, run["base"], head, spec["paths"], spec.get("blocked", []))
     require(spec.get("kind") != "qa" or not changes, "只读 QA 不能修改业务文件")
     value = make_report(t, head, obj)
     report = save(root, head, report_path(t), value, "delivery " + a.ticket, new=True)
     inspect_report(root, t, report)
-    return delivery_reply(a, data, t, report, head, changed=len(changes),
+    verify_tip(root, branch, report)
+    clean(root)
+    require(candidate_reports(root, t) == [report], "报告不唯一，保留分支并交 PM 对账")
+    return delivery_reply(a, data, t, report, head, changed=len(changes), clean=True,
                           next="保留分支。按授权通知 PM 或等待 PM 收取")
 
 
@@ -500,9 +515,10 @@ def cli():
             CompatibilityError) as e:
         message = f"缺少字段或记录 {e}" if isinstance(e, KeyError) else str(e)
         error = {"error": message}
-        if (a.apply or a.command in REVIEW_OPS + ("stage", "pickup", "finish") or
+        if (a.apply or a.command in ("submit", "deliver") or a.command in REVIEW_OPS + ("stage", "pickup", "finish") or
                 (a.command in ("sent", "review") and not a.key)):
-            error["next"] = "检查 git status 与工作树。已有记录先 recover，逐项续办，禁止盲重试"
+            error["next"] = ("核对原分支、索引和提交，已有报告交 PM 核验，禁止盲重试"
+                             if a.command in WORKER else "检查 git status 与工作树。已有记录先 recover，逐项续办，禁止盲重试")
         print(json.dumps(error, ensure_ascii=False), file=sys.stderr)
         return 1
     return 0
