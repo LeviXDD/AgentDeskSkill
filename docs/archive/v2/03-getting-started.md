@@ -1,6 +1,6 @@
 # 新项目快速开始
 
-> 本页保留 V2 的历史流程。新项目请从 [V3 使用指南](agentdesk-v3.md) 开始，已有项目按各自的版本锁执行。
+> 本页保留 V2 的历史流程。新项目请从 [V3 使用指南](../../agentdesk-v3.md) 开始，已有项目按各自的版本锁执行。
 
 本页以 Codex Desktop 和 Standard 模式为例。第一次使用时，先在非关键仓库跑通完整闭环。
 
@@ -14,56 +14,7 @@
 
 ## 安装
 
-本文示例使用 V2 的 `v0.2.1-beta`。以下命令从该标签构建并激活只读包。
-
-```bash
-(
-  set -eu
-
-  release_tag="v0.2.1-beta"
-  repo_dir="AgentDeskSkill-$release_tag"
-  release_dir="$HOME/.local/share/agentdesk/releases/$release_tag"
-  codex_home="${CODEX_HOME:-$HOME/.codex}"
-  install_link="$codex_home/skills/agentdesk"
-
-  test ! -e "$repo_dir"
-  test ! -L "$repo_dir"
-  test ! -e "$release_dir"
-  test ! -L "$release_dir"
-
-  if { [ -e "$install_link" ] && [ ! -L "$install_link" ]; } ||
-     { [ -L "$install_link" ] && [ ! -e "$install_link" ]; }; then
-    echo "STOP: back up or repair $install_link before activation" >&2
-    exit 1
-  fi
-
-  git clone --depth 1 --branch "$release_tag" \
-    https://github.com/LeviXDD/AgentDeskSkill.git \
-    "$repo_dir"
-  cd "$repo_dir"
-  test "$(git describe --tags --exact-match HEAD)" = "$release_tag"
-
-  env PYTHONDONTWRITEBYTECODE=1 \
-    python3 -m unittest discover -s tests -p 'test_*.py'
-  test -z "$(git status --porcelain=v1 --untracked-files=all)"
-
-  python3 -I tools/build_skill_release.py \
-    --source skills/agentdesk \
-    --destination "$release_dir" \
-    --release-id "$release_tag"
-
-  python3 -I tools/activate_skill_release.py \
-    --release-directory "$release_dir" \
-    --install-link "$install_link" \
-    --expected-release "$release_tag" \
-    --dry-run
-
-  python3 -I tools/activate_skill_release.py \
-    --release-directory "$release_dir" \
-    --install-link "$install_link" \
-    --expected-release "$release_tag"
-)
-```
+本文示例使用 V2 的 `v0.2.1-beta`。请按[第 10 篇的安装步骤](10-sharing-and-portability.md#构建并激活-v021-beta)从固定标签构建并激活只读包。
 
 不要把通用 Skill installer 当成 `v0.2.1-beta` 的可写安装器：tag 中的源码清单
 刻意保持 development 身份，复制后目录也仍可写，因此只能用于审阅、测试和只读

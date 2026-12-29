@@ -1,6 +1,8 @@
 # 看板与可观测性规划
 
-> 本页保留 V2 的历史流程。新项目请从 [V3 使用指南](agentdesk-v3.md) 开始，已有项目按各自的版本锁执行。
+> 本页保留 V2 的历史流程。新项目请从 [V3 使用指南](../../../agentdesk-v3.md) 开始，已有项目按各自的版本锁执行。
+
+另见原稿[看板事件与动效规范](13-dashboard-event-and-motion-spec.md)和[看板体验设计](14-dashboard-experience-design.md)。
 
 ## 当前能力：可审计的 Markdown 快照
 

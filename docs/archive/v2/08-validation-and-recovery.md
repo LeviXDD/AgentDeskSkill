@@ -1,6 +1,6 @@
 # 校验与故障恢复
 
-> 本页保留 V2 的历史流程。新项目请从 [V3 使用指南](agentdesk-v3.md) 开始，已有项目按各自的版本锁执行。
+> 本页保留 V2 的历史流程。新项目请从 [V3 使用指南](../../agentdesk-v3.md) 开始，已有项目按各自的版本锁执行。
 
 AgentDesk 有两类校验：仓库协议校验和运行时校验。两者都是 Standard 的必要门禁，但当前 beta 即使两者都通过，也不能单独证明完整历史闭环成立；真实工具调用、PM 审查和未被校验器覆盖的状态仍需人工核对。
 
@@ -127,4 +127,4 @@ python3 -I <skill-dir>/scripts/validate_project.py \
 
 最重要的恢复原则不是“尽快变绿”，而是重新建立一条可以继续信任的事实链。
 
-完整故障表见[运行手册与故障恢复](../skills/agentdesk/references/runbooks-and-recovery.md)。
+完整故障表见[运行手册与故障恢复](../../../skills/agentdesk/references/runbooks-and-recovery.md)。

@@ -1,18 +1,12 @@
 # AgentDesk Skill
 
-**[v0.3.0-beta.8](docs/releases/v0.3.0-beta.8.md) · V3 阶段冻结版**　|　[使用与恢复](docs/agentdesk-v3.md)　|　[文档目录](docs/README.md)　|　[English](#english)
+**[v0.3.0-beta.8](docs/releases/v0.3.0-beta.8.md) · V3 冻结版**　[安装](#安装) · [快速开始](#快速开始) · [文档目录](docs/README.md) · [English](#english)
 
-在 Codex 中与 PM 对话，让前端、后端等岗位在各自的可见会话和 Git 工作树里并行开发。你可以直接查看岗位进度，也可以单独交办需求。PM 根据真实提交收取成果、独立验收并核对合并结果。
+在 Codex 里，直接和项目经理（PM）讨论目标。前端、后端等岗位各有一个你能看到的会话和独立的 Git 工作树。你可以查看进度、单独交办需求，也可以只和 PM 沟通。PM 收取真实提交、独立复测，获得合并授权后再集成和回归。
 
-仅需本地 Skill、随包脚本和 Codex 原生能力。适用于 macOS 或 Linux、Python 3.9+、Git，以及能管理独立会话和关联工作树的 Codex 环境。脚本仅用 Python 标准库。
+新项目先读[安装与使用指南](docs/03-安装与使用指南.md)。已有项目沿用锁定的只读包，默认入口变化不会迁移项目。遇到会话中断或合并状态不明，按[恢复表](docs/02-协作架构与恢复机制.md#从哪里继续)核实现场，保留原岗位和工作树。
 
-## 先了解边界
-
-- 新项目使用 V3。目标仓库须有首次提交，写入前先核对分支和工作区。显式调用 `$agentdesk` 才启动编排。
-- 创建岗位、跨会话发消息、提交、合并和发布按用户授权及宿主实际能力执行。宿主停止调度时可从项目证据恢复。
-- 已有项目继续使用其锁定的只读包。切换本机入口不会迁移项目。V2 项目可按[迁移指南](skills/agentdesk/references/migration-v2-v3.md)先做只读盘点，迁移须另行授权。
-- 任务卡、交付报告和验收记录可能随 Git 推送。请勿在其中填写凭据、真实会话 ID 或主机路径。会话路由和消息回执保存在本机。
-- 本版支持批量准备派单、隔离验收和原岗位中断恢复。与 beta.7 的 15 轮对照中，三岗位合计 Token 下降 19.04%，后端上升 13.58%。[查看测量范围及已知限制](docs/releases/v0.3.0-beta.8.md)。
+仅需 Codex 原生会话、Git、Python 3.9+ 和随包脚本。适用于 macOS 或 Linux。建岗、消息发送、提交、合并和发布各自按实际授权办理。公开任务记录中请勿写入凭据、会话标识、主机路径或消息回执。
 
 ## 安装
 
@@ -94,6 +88,8 @@ PY
 > 使用 $agentdesk 只读恢复现场。检查未交付、未收取、未验收和未集成的工作，列出可以安全继续的下一步。
 
 [岗位如何执行](skills/agentdesk/references/v3-worker.md) · [PM 如何审查](skills/agentdesk/references/v3-review.md) · [如何恢复](skills/agentdesk/references/v3-recovery.md)
+
+[产品定位](docs/01-产品定位与设计原则.md) · [版本演进](docs/04-版本演进与实测结论.md) · [已知问题](docs/05-已知问题与后续方向.md) · [V2 历史文档](docs/archive/v2/README.md)
 
 ## English
 

@@ -1,6 +1,6 @@
 # 公开分享与平台兼容
 
-> 本页保留 V2 的历史流程。新项目请从 [V3 使用指南](agentdesk-v3.md) 开始，已有项目按各自的版本锁执行。
+> 本页保留 V2 的历史流程。新项目请从 [V3 使用指南](../../agentdesk-v3.md) 开始，已有项目按各自的版本锁执行。
 
 ## GitHub 分享结构
 
@@ -16,7 +16,7 @@ LICENSE
 
 用户文档放在仓库 `docs/`，不塞入 `skills/agentdesk/`。Skill 包只保留 Agent 执行所需的 `SKILL.md`、references、scripts、templates 和 UI metadata，避免安装后占用不必要上下文。
 
-## 当前公开版本与三种身份
+## V2 发布时的三种身份
 
 本页以 `v0.2.1-beta` 为例，说明 V2 标签、源码清单和构建产物的关系。
 
