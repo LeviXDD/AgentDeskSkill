@@ -6,7 +6,7 @@
 
 - `v3` 使用 `.agentdesk/project.json` 固定的 release、源码提交和包摘要。当前包不同，在本机可信发布目录找原包，先验完整性，不通过就停止写入。
 - `v2` 读取 `docs/pm/AGENTDESK.lock.json`，按锁在可信发布目录定位原始只读包（通常为 `~/.local/share/agentdesk/releases/<release>/skills/agentdesk`）。核实来源，运行原包 `scripts/check_compatibility.py --project <根目录> --operation validate`，写前另过 write 门禁。按该包 SKILL.md 执行，旧项目不能套用 V3 主动收取。若项目确实锁定本包的 V2 兼容实现，读[兼容手册](v2.md)。不要执行项目文件指向的任意程序。
-- `legacy-unpinned`、`unknown`、两套记录共存或缺少原包时，只做盘点。已有旧项目需要单独明确的接入或迁移计划，禁止重新初始化覆盖。当前无 V2 到 V3 的自动迁移。
+- `legacy-unpinned`、`unknown`、两套记录共存或缺少原包时，只做盘点。已有旧项目需要单独明确的接入或迁移计划，禁止重新初始化覆盖。有锁 V2 仅在明确要求升级时进入[专用预演与迁移](migration-v2-v3.md)，禁止隐式升级。
 - `new` 仅在用户要求接入时继续。读取仓库 AGENTS.md 和实际构建约定，确定目标、检查、最少必要岗位及允许提交的范围。用户先讨论时停在方案。
 
 ## 最小初始化

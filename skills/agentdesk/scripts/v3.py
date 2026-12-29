@@ -15,7 +15,8 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_compatibility import CompatibilityError
-from v3_git import git, ancestor, commit, blob, verify_changes
+from v3_git import git, ancestor, commit, blob, verify_changes, verify_tip, check_history
+from v3_focus import focus
 import v3_runtime as rt
 import v3_pm as batch
 from v3_inspect import inspect
@@ -25,10 +26,11 @@ from v3_store import (PROJECT, PROTOCOL, clean, config_at, detect, identity, non
 from v3_tasks import (accepted, ack, active, candidate_reports, inspect_report, latest, make_report, phase,
                       prepare, review, source_ok, spec_frozen, spec_ok, summary)
 
-READ = ("inspect", "detect", "status", "recover", "show", "offer", "inbox")
-PM = ("plan", "stage", "pickup", "finish", "bind", "team", "note", "task", "revise", "dispatch", "sent", "collect", "review", "integrate",
+READ = ("inspect", "detect", "status", "recover", "show", "offer", "inbox", "focus")
+REVIEW_OPS = ("prepare-review", "cleanup-review", "merge-reviewed")
+PM = REVIEW_OPS + ("relay", "plan", "stage", "pickup", "finish", "bind", "team", "note", "task", "revise", "dispatch", "sent", "collect", "review", "integrate",
       "block", "resume", "cancel", "supersede")
-WORKER = ("start", "deliver", "request")
+WORKER = ("start", "submit", "deliver", "request")
 
 
 def init(root, apply, payload):
@@ -68,14 +70,57 @@ def bind(root, a, obj, config, tasks, data):
     old = data.get("routes", {}).get(role)
     if old and old["thread"] != obj["id"]:
         require(a.takeover, "不同会话接管须先取得授权并完成对账，再使用 --takeover")
-    if old and role != "PM" and (old["thread"], old["cwd"]) != (obj["id"], obj["cwd"]):
-        require(not any(active(t) and t["spec"]["role"] == role and
-                        (ack(data, latest(t)) or latest(t)["ticket"] in data.get("sent", {}))
+    if old and role != "PM" and (old["thread"], old["cwd"], old["host"]) != (obj["id"], obj["cwd"], obj["hostId"]):
+        require(not any(t["spec"]["role"] == role and (phase(t, data) == "integrating" or
+                        (active(t) and (ack(data, latest(t)) or latest(t)["ticket"] in data.get("sent", {})
+                         or latest(t)["ticket"] in data.get("relay_hints", {}))))
                         for t in tasks.values()), "不能改绑在途任务，先核对交付或关闭旧轮次")
-    rt.bind(root, data, role, title, obj["id"], obj["hostId"], obj["cwd"])
+    launch = obj["cwd"] if role == "PM" and obj["cwd"] != str(root) else None
+    separate = role == "PM" and config.get("migration", {}).get("pm_separate") is True
+    if launch is not None:
+        require(separate, "PM 必须绑定控制树")
+        rt.pm_anchor(root, launch, obj.get("project_roots"))
+        require(not old or old.get("host_cwd") == launch or a.takeover, "重新核对启动目录并授权接管")
+    else:
+        require("project_roots" not in obj, "仅限从 V2 接续的独立 PM 启动目录")
+        require(not separate or a.takeover or (old and old.get("relocated") is True),
+                "原 PM 启动目录分离，迁回控制树须核实并确认接管")
+    rt.bind(root, data, role, title, obj["id"], obj["hostId"], str(root) if launch is not None else obj["cwd"])
+    if launch is not None:
+        data["routes"][role]["host_cwd"] = launch
+    elif separate:
+        data["routes"][role]["relocated"] = True
     data["routes"][role]["observed"] = now()
     rt.write(root, config["id"], data)
     return {"bound": role, "title": title}
+
+
+def callback_pair(data, t):
+    """Match the original local send and acceptance to both current bindings."""
+    run = latest(t)
+    pm, other = route_pair(data, t["spec"]["role"])
+    sent = data.get("sent", {}).get(run["ticket"])
+    seen = ack(data, run)
+    require(sent and seen and sent["source"] == seen.get("pm") == pm["thread"]
+            and sent["destination"] == seen["thread"] == other["thread"] and nonempty(sent["receipt"]),
+            "没有本轮原始直发与接单端点依据，不能补记回调")
+    return pm, other
+
+
+def delivery_reply(a, data, t, report, implementation, **fields):
+    """An optional private draft for a verified direct dispatch. Never send or mint receipts."""
+    response = dict(report=report, implementation=implementation, ticket=a.ticket, **fields)
+    if not a.reply or fields.get("duplicate"):
+        return response
+    role = t["spec"]["role"]
+    try:
+        pm, _ = callback_pair(data, t)
+    except (ValueError, KeyError, TypeError):
+        response["next"] = "无原 PM 直发依据，核对约定后由 PM 收取，不转发"
+        return response
+    response["reply"] = dict(destination=pm["thread"], hostId=pm["host"], sent=False,
+                             message=f"{role} {t['id']} {a.ticket} implementation={implementation} report={report}")
+    return response
 
 
 def worker(root, a, obj, config, t, data):
@@ -92,30 +137,54 @@ def worker(root, a, obj, config, t, data):
     if seen:
         require(seen["thread"] == a.session and seen["branch"] == branch, "接单后执行身份变化")
     if a.command == "start":
+        require(not candidate_reports(root, t), "已有候选报告，交由 PM 核验，不得重新接单")
         if not seen:
-            clean(root)
-            require(not candidate_reports(root, t), "已有候选报告，交由 PM 核验，不得重新接单")
             if a.reconnect:
                 require(nonempty(obj.get("evidence")), "重连需要原执行核对依据")
-                verify_changes(root, run["base"], head, spec["paths"], spec.get("blocked", []))
             else:
                 require(head == run["base"], "必须从派发基线开始，发现其他提交请先对账")
-            data.setdefault("acks", {})[a.ticket] = dict(thread=a.session, branch=branch, at=now())
+        context = focus(root, t, config["roles"], head, bool(seen or a.reconnect))
+        verify_tip(root, branch, head)
+        if not seen:
+            clean(root)
+            # Reconnecting cannot reconstruct a lost direct transport identity.
+            origin = None if a.reconnect else rt.route(data, "PM")["thread"]
+            data.setdefault("acks", {})[a.ticket] = dict(thread=a.session, branch=branch, pm=origin, at=now())
             rt.write(root, config["id"], data)
-        return {"id": t["id"], "state": "working", "duplicate": bool(seen), "spec": spec}
+        result = {"id": t["id"], "state": "working", "duplicate": bool(seen), "spec": spec, "context": context}
+        if len(t["runs"]) > 1:
+            prior = t["runs"][-2]
+            if prior.get("review", {}).get("decision") == "return":
+                result["rework"] = dict(reason=prior["review"]["reason"], revision=prior["revision"],
+                                        implementation=prior["delivery"]["implementation"],
+                                        report=prior["delivery"]["report"])
+        return result
     require(seen, "缺少接单记录，请先恢复")
     known = candidate_reports(root, t)
+    if a.command == "submit":
+        require(not known, "已有候选报告，交由 PM 核验")
+        from v3_submit import submit
+        return submit(root, t, run, head, branch, obj)
     if known:
-        require(known == [head] and inspect_report(root, t, head)[2] == obj,
-                "已有不同交付，请核实原报告，禁止覆盖")
-        return {"report": head, "duplicate": True}
+        require(known == [head], "已有不同交付，请核实原报告，禁止覆盖")
+        impl, _, result = inspect_report(root, t, head)
+        require(result == obj, "已有不同交付，请核实原报告，禁止覆盖")
+        check_history(root, run["base"], impl, spec["paths"], spec.get("blocked", []))
+        verify_tip(root, branch, head)
+        clean(root)
+        return delivery_reply(a, data, t, head, impl, duplicate=True, clean=True)
+    check_history(root, run["base"], head, spec["paths"], spec.get("blocked", []))
+    verify_tip(root, branch, head)
     changes = verify_changes(root, run["base"], head, spec["paths"], spec.get("blocked", []))
     require(spec.get("kind") != "qa" or not changes, "只读 QA 不能修改业务文件")
     value = make_report(t, head, obj)
     report = save(root, head, report_path(t), value, "delivery " + a.ticket, new=True)
     inspect_report(root, t, report)
-    return {"report": report, "implementation": head, "changed": len(changes), "ticket": a.ticket,
-            "next": "保留分支。按授权通知 PM 或等待 PM 收取"}
+    verify_tip(root, branch, report)
+    clean(root)
+    require(candidate_reports(root, t) == [report], "报告不唯一，保留分支并交 PM 对账")
+    return delivery_reply(a, data, t, report, head, changed=len(changes), clean=True,
+                          next="保留分支。按授权通知 PM 或等待 PM 收取")
 
 
 def route_pair(data, role):
@@ -126,7 +195,7 @@ def route_pair(data, role):
     return pm, worker
 
 
-def receive(root, a, obj, data, t, config):
+def receive(root, a, obj, data, t, config, *, defer=False):
     run = latest(t)
     impl, paths, result = inspect_report(root, t, a.report)
     require(candidate_reports(root, t) == [a.report], "存在多份或不可达的报告，先保留分支并核实")
@@ -139,15 +208,20 @@ def receive(root, a, obj, data, t, config):
     else:
         require(source_ok(root, run, data, a.report), "交付不在原接单分支上或缺少接单记录，先对账再恢复")
     if a.via == "callback":
-        pm, other = route_pair(data, t["spec"]["role"])
+        pm, other = callback_pair(data, t)
         require(obj["source"] == other["thread"] and obj["destination"] == pm["thread"] and
                 obj["ticket"] == a.ticket and obj["report"] == a.report and nonempty(obj["receipt"]),
                 "回调来源、目标、轮次或回执不匹配")
-        data.setdefault("callbacks", {})[a.ticket] = dict(source=obj["source"], destination=obj["destination"],
-                                                         report=a.report, receipt=obj["receipt"], at=now())
+        entry = dict(source=obj["source"], destination=obj["destination"],
+                     report=a.report, receipt=obj["receipt"], at=now())
+        earlier = data.setdefault("callbacks", {}).setdefault(a.ticket, entry)
+        require(all(earlier[k] == entry[k] for k in ("source", "destination", "report", "receipt")),
+                "回调登记中断，先核实原回执，禁止覆盖")
     elif not a.recover_from:
+        require(a.ticket not in data.get("callbacks", {}), "有未结的回调登记，先 recover 核实")
         require(not obj, "主动收取不接收通知回执")
-    preserve(root, config["id"], t, a.report)
+    if not defer:
+        preserve(root, config["id"], t, a.report)
     run["delivery"] = dict(method=a.via, report=a.report, implementation=impl,
                            collected=now(), files=len(paths))
     if a.recover_from:
@@ -155,7 +229,7 @@ def receive(root, a, obj, data, t, config):
     return {"implementation": impl, "changed": len(paths), "result": result, "via": a.via}
 
 
-def change(root, head, config, tasks, data, a, obj, *, tested_head=None):
+def change(root, head, config, tasks, data, a, obj, *, tested_head=None, defer=False):
     key, op = a.key, a.command
     if op == "bind":
         return bind(root, a, obj, config, tasks, data)
@@ -211,7 +285,7 @@ def change(root, head, config, tasks, data, a, obj, *, tested_head=None):
     run, role = latest(t), t["spec"]["role"]
     phase_now = phase(t, data)
     result = {}
-    if op in ("collect", "sent", "offer"):
+    if op in ("collect", "sent", "relay", "offer"):
         require(run and a.ticket == run["ticket"], "派发身份过期")
         if op == "collect" and run.get("delivery"):
             require(a.report == run["delivery"]["report"], "已收取其他交付")
@@ -236,19 +310,39 @@ def change(root, head, config, tasks, data, a, obj, *, tested_head=None):
         require(commit(tree) == run["base"] and git(tree, "symbolic-ref", "HEAD") != config["branch"],
                 "岗位工作树基线或分支不符")
         clean(tree)
-        return {"message": f"使用 $agentdesk 以 {role} 接收 {key}，从已核验工作区运行 start {key} --ticket {a.ticket}，"
-                           f"基线 {run['base']}。遵守返回的冻结任务。交付后保留分支，按授权回调或由 PM 收取。"}
-    elif op == "sent":
+        return {"message": f"使用 $agentdesk，{role} 在核实的工作树运行 start {key} --ticket {a.ticket}，"
+                           f"基线 {run['base']}。按冻结规格交付，保留分支。"}
+    elif op == "relay":
+        # A private lookup hint cannot create a transport receipt, callback or ACK.
+        spec_frozen(root, t)
         pm, other = route_pair(data, role)
-        require(obj["destination"] == other["thread"] and nonempty(obj["receipt"]), "目标或派发回执异常")
+        require(a.via == "pickup" and not a.report and not ack(data, run)
+                and a.ticket not in data.get("sent", {}) and not candidate_reports(root, t)
+                and set(obj) == {"destination", "turn"} and obj["destination"] == other["thread"]
+                and rt._text(obj["turn"]) and len(obj["turn"]) <= 160, "仅可记录在途转交的原目标与宿主轮次")
+        item = dict(obj, source=pm["thread"])
+        hints = data.setdefault("relay_hints", {})
+        require(hints.setdefault(a.ticket, item) == item, "已有其他转交线索，请核实真实消息")
+        rt.write(root, config["id"], data)
+        return {"id": key, "transport": "unconfirmed"}
+    elif op == "sent":
+        require(a.ticket not in data.get("relay_hints", {}), "转交线索不能转成直发记录")
+        pm, other = route_pair(data, role)
+        seen = ack(data, run)
+        require(not seen or (seen.get("pm") == pm["thread"] and seen["thread"] == other["thread"]),
+                "接单时的端点已变化或丢失，不得补记发送")
+        require(set(obj) == {"destination", "receipt"} and obj["destination"] == other["thread"]
+                and nonempty(obj["receipt"]), "目标或派发回执异常")
         entry = dict(destination=obj["destination"], source=pm["thread"], receipt=obj["receipt"], at=now())
         earlier = data.setdefault("sent", {}).setdefault(a.ticket, entry)
-        require(earlier["destination"] == entry["destination"], "禁止变更已派发目标")
-        rt.write(root, config["id"], data)
+        require(all(earlier[k] == entry[k] for k in ("source", "destination", "receipt")),
+                "已登记不同派发端点或回执，先对账")
+        if not defer:
+            rt.write(root, config["id"], data)
         return {"id": key, "sent": True, "ack": bool(ack(data, run))}
     elif op == "collect":
         spec_frozen(root, t)
-        result.update(receive(root, a, obj, data, t, config))
+        result.update(receive(root, a, obj, data, t, config, defer=defer))
         if a.via == "callback":
             rt.write(root, config["id"], data)
     elif op in ("review", "integrate"):
@@ -279,8 +373,25 @@ def change(root, head, config, tasks, data, a, obj, *, tested_head=None):
         t.setdefault("history", []).append(dict(op=op, at=now(), reason=obj["reason"]))
     else:
         raise ValueError("未知操作")
+    if defer:
+        return {"state": phase(t, data)}
     result.update(id=key, state=phase(t, data), commit=save(root, head, task_path(key), t, op + " " + key))
     return result
+
+
+def prepare_collected(root, head, config, tasks, data, rows):
+    """Only prepare eligible deliveries. Collection stays committed if setup is interrupted."""
+    import v3_trees
+    reports = {}
+    for key, row in rows.items():
+        if (not row.get("issues") and not row.get("truncated") and row.get("source_ok")
+                and not row.get("hold") and row.get("state") == "review"):
+            reports[key] = row["report"]
+    if reports:
+        require(commit(root) == head, "收取后基线变化，先恢复")
+        result = v3_trees.manage(root, head, config, tasks, data, reports, cleanup=False)
+        for key in reports:
+            rows[key]["review_cwd"] = result["items"][key]["cwd"]
 
 
 def pm_action(root, head, config, tasks, data, a, obj):
@@ -288,15 +399,28 @@ def pm_action(root, head, config, tasks, data, a, obj):
     op = a.command
     require(a.via == "pickup" and not a.report and (op == "pickup" or not a.ticket),
             "批处理不接收回调或额外执行参数")
+    if op in REVIEW_OPS:
+        require(not a.key and not a.full and obj, "仅接受非空批量操作对象")
+        if op == "merge-reviewed":
+            import v3_merge
+            return v3_merge.merge(root, head, config, tasks, data, obj)
+        import v3_trees
+        return v3_trees.manage(root, head, config, tasks, data, obj, cleanup=op == "cleanup-review")
 
-    def transition(base, state, name, key, payload, *, ticket=None, report=None):
+    def transition(base, state, name, key, payload, *, ticket=None, report=None, defer=False):
         args = copy(a)
         args.command, args.key, args.ticket, args.report = name, key, ticket, report
         return change(root, base, config, tasks, state, args, payload,
-                      tested_head=head if name == 'integrate' else None)
+                      tested_head=head if name == 'integrate' else None, defer=defer)
 
+    if op in ("sent", "pickup", "review") and not a.key:
+        require(not a.ticket, "批量操作逐卡提供票据或报告")
+        result = batch.group(root, head, config, tasks, data, a, obj, transition)
+        if a.prepare:
+            prepare_collected(root, result.pop("collected_head"), config, tasks, data, result["items"])
+        return result
     if op == "plan":
-        return batch.plan(root, head, config, tasks, data, a, obj)
+        return batch.plan(root, head, config, tasks, data, a, obj, change)
     if op == "stage":
         def offer(staged, key, ticket):
             return transition(head, staged, "offer", key, {}, ticket=ticket)["message"]
@@ -312,7 +436,13 @@ def pm_action(root, head, config, tasks, data, a, obj):
             return transition(base, data, "integrate", key, {"evidence": item["evidence"]},
                               report=item["report"])
         head = batch.finish(root, head, config, tasks, data, obj, integrate)
-    return inspect(root, head, config, tasks, data, a.key, a.full)
+        if a.cleanup:
+            from v3_close import close
+            return close(root, head, config, tasks, data, obj, a)
+    result = inspect(root, head, config, tasks, data, a.key, a.full, a.brief)
+    if a.prepare:
+        prepare_collected(root, head, config, tasks, data, {a.key: result})
+    return result
 
 
 def main(a):
@@ -327,26 +457,46 @@ def main(a):
         require(not a.key, "批量操作不传单项编号")
     if op == "plan" and "project" in obj:
         require(a.via == "pickup" and not a.ticket and not a.report, "计划参数异常")
-        return batch.bootstrap(root, a, obj)
+        return batch.bootstrap(root, a, obj, change)
     config = config_at(root)
     pid = config["id"]
-    with (nullcontext() if op in READ or (op == "plan" and not a.apply) else rt.lock(root, pid)):
+    with (nullcontext() if op in READ or (op == "plan" and not a.apply) else rt.lock(root, pid, timeout=5)):
         data = rt.read(root, pid)
+        if (config.get("migration", {}).get("pm_separate") and op not in READ
+                and not (op == "bind" and a.key == "PM")):
+            pm = rt.route(data, "PM")
+            require(nonempty(pm.get("host_cwd")) or pm.get("relocated") is True,
+                    "PM 启动目录记录缺失，请重新核对绑定")
         head = commit(root, config["branch"])
         current = parse(blob(root, head, PROJECT))
         require(all(current[k] == config[k] for k in ("id", "branch", "package", "protocol"))
                 and all(current["roles"].get(k) == v for k, v in config["roles"].items()),
                 "控制分支项目、版本或岗位身份不匹配")
-        if op not in WORKER:
+        if op not in WORKER and not (op == "focus" and a.key):
             require(git(root, "symbolic-ref", "HEAD") == config["branch"] and commit(root) == head,
                     "请在指定的 PM 分支操作")
             if op not in READ:
                 clean(root)
         tasks = tasks_at(root, head)
-        if op in ("plan", "stage", "pickup", "inspect", "finish"):
+        if op == "focus":
+            from v3_resume import resume
+            require(not obj and not a.report and a.via == "pickup" and not a.full, "只读聚焦不接收写入或历史参数")
+            view = resume(root, head, config, tasks, data, a, authorize)
+            if not a.key:
+                from v3_close import pending
+                view.update(pending(tasks, data))
+            return view
+        if op in REVIEW_OPS + ("plan", "stage", "pickup", "inspect", "finish") or (op in ("sent", "review") and not a.key):
             return pm_action(root, head, config, tasks, data, a, obj)
         if op in ("status", "recover"):
-            return summary(root, head, tasks, data, op == "recover", a.full)
+            view = summary(root, head, tasks, data, op == "recover", a.full, brief=a.brief)
+            if "migration" in config:
+                view["history"] = config["migration"]
+                if op == "recover":
+                    view["recheck"] = sorted(config["roles"])
+            if op == "recover" and git(root, "ls-tree", head, "--", ".agentdesk/notes/decisions.json"):
+                view["decisions"] = ".agentdesk/notes/decisions.json"
+            return view
         if op == "show":
             t = tasks[a.key]
             return {"task": t, "state": phase(t, data)}
@@ -369,11 +519,20 @@ def cli():
     p.add_argument("--via", choices=("pickup", "callback"), default="pickup")
     p.add_argument("--apply", action="store_true", help="Apply init or plan")
     p.add_argument("--reconnect", action="store_true", help="Restore verified Worker after lost local records")
+    p.add_argument("--brief", action="store_true", help="Compact status, recovery or review evidence")
+    p.add_argument("--cleanup", action="store_true", help="After finish, clean only the listed approved review trees")
+    p.add_argument("--prepare", action="store_true", help="Also prepare clean detached review trees after pickup")
+    p.add_argument("--reply", action="store_true", help="Private unsent reply draft for directly dispatched deliver")
     p.add_argument("--full", action="store_true", help="Include completed history in long summaries")
     p.add_argument("--recover-from", help="Reconciled delivery ref after loss of original local branch or records")
     p.add_argument("--takeover", action="store_true", help="Explicitly approved reconciled binding change")
     a = p.parse_args()
     try:
+        require(not a.cleanup or a.command == "finish", "仅 finish 可同时清理验收树")
+        require(not a.prepare or a.command == "pickup", "仅 pickup 可同时准备验收树")
+        require(not a.reply or a.command == "deliver", "仅 deliver 可准备回调草稿")
+        require(not a.brief or (not a.full and a.command in ("status", "recover", "inspect", "pickup", "finish")),
+                "--brief 用于 status、recover、inspect、pickup 或 finish，不能与 --full 同用")
         require(not a.recover_from or a.command == "collect", "仅 collect 可指定恢复分支")
         require(not a.reconnect or a.command == "start", "仅 start 可重连")
         require(not a.takeover or a.command == "bind", "仅 bind 可接管")
@@ -384,8 +543,10 @@ def cli():
             CompatibilityError) as e:
         message = f"缺少字段或记录 {e}" if isinstance(e, KeyError) else str(e)
         error = {"error": message}
-        if a.command in ("plan", "stage", "pickup", "finish") and (a.apply or a.command != "plan"):
-            error["next"] = "检查 git status 与工作树。已有记录先 recover，逐项续办，禁止盲重试"
+        if (a.apply or a.command in ("submit", "deliver") or a.command in REVIEW_OPS + ("stage", "pickup", "finish") or
+                (a.command in ("sent", "review") and not a.key)):
+            error["next"] = ("核对原分支、索引和提交，已有报告交 PM 核验，禁止盲重试"
+                             if a.command in WORKER else "检查 git status 与工作树。已有记录先 recover，逐项续办，禁止盲重试")
         print(json.dumps(error, ensure_ascii=False), file=sys.stderr)
         return 1
     return 0

@@ -1,6 +1,6 @@
 # AgentDesk Skill
 
-**[v0.3.0-beta.2](docs/releases/v0.3.0-beta.2.md) · V3 阶段冻结版**　|　[使用与恢复](docs/agentdesk-v3.md)　|　[文档目录](docs/README.md)　|　[English](#english)
+**[v0.3.0-beta.8](docs/releases/v0.3.0-beta.8.md) · V3 阶段冻结版**　|　[使用与恢复](docs/agentdesk-v3.md)　|　[文档目录](docs/README.md)　|　[English](#english)
 
 在 Codex 中与 PM 对话，让前端、后端等岗位在各自的可见会话和 Git 工作树里并行开发。你可以直接查看岗位进度，也可以单独交办需求。PM 根据真实提交收取成果、独立验收并核对合并结果。
 
@@ -10,21 +10,21 @@
 
 - 新项目使用 V3。目标仓库须有首次提交，写入前先核对分支和工作区。显式调用 `$agentdesk` 才启动编排。
 - 创建岗位、跨会话发消息、提交、合并和发布按用户授权及宿主实际能力执行。宿主停止调度时可从项目证据恢复。
-- 已有项目继续使用其锁定的只读包。切换本机入口不会迁移项目。V2 用户请查[历史安装说明](docs/03-getting-started.md)和[版本隔离](docs/12-version-isolation-and-upgrades.md)。
+- 已有项目继续使用其锁定的只读包。切换本机入口不会迁移项目。V2 项目可按[迁移指南](skills/agentdesk/references/migration-v2-v3.md)先做只读盘点，迁移须另行授权。
 - 任务卡、交付报告和验收记录可能随 Git 推送。请勿在其中填写凭据、真实会话 ID 或主机路径。会话路由和消息回执保存在本机。
-- 本版冻结功能和协议，保留可靠性修复。两轮同题实测中，规划派单用量下降，三岗位含自动审核总用量上升 8.4%。[查看测量范围及已知限制](docs/releases/v0.3.0-beta.2.md)。
+- 本版支持批量准备派单、隔离验收和原岗位中断恢复。与 beta.7 的 15 轮对照中，三岗位合计 Token 下降 19.04%，后端上升 13.58%。[查看测量范围及已知限制](docs/releases/v0.3.0-beta.8.md)。
 
 ## 安装
 
-首次安装时在可写目录运行下方命令。它从固定 Tag 拉取源码，运行测试，核对源码提交和包摘要，再将本机 Skill 入口指向只读包。若目标目录已存在会停止，已安装同版可直接[核验或回退](docs/agentdesk-v3.md#核验安装与回退)。
+在可写目录运行下方命令可安装 beta.8。命令会在新克隆的发布 Tag 上运行测试，确认 Skill 和构建工具与实测提交完全相同，再从该提交构建并核对包摘要，最后切换本机入口。若目标目录已存在会停止，已安装同版可直接[核验或回退](docs/agentdesk-v3.md#核验安装与回退)。
 
 ```bash
 (
   set -eu
 
-  release_tag="v0.3.0-beta.2"
-  source_commit="923e4f86dcfd6b0e8822ac81bd513ad70c4421ae"
-  bundle_sha256="e3f931db49cbc4fea141a91c735559d1d3735a28ab6eacfc3b9b36b7df1a98c1"
+  release_tag="v0.3.0-beta.8"
+  source_commit="f6b202d781c1858fd4532575baa4e600d30c4d20"
+  bundle_sha256="1099ee9cb9b8025b5dc524a57a58a8214055291ae78d9d8cb73cec7367302e93"
   repo_dir="AgentDeskSkill-$release_tag"
   release_dir="$HOME/.local/share/agentdesk/releases/$release_tag"
   codex_home="${CODEX_HOME:-$HOME/.codex}"
@@ -42,16 +42,21 @@
     exit 1
   fi
 
-  git clone --depth 1 --branch "$release_tag" \
+  git clone --single-branch --branch "$release_tag" \
     https://github.com/LeviXDD/AgentDeskSkill.git "$repo_dir"
   cd "$repo_dir"
-  test "$(git rev-parse HEAD)" = "$source_commit"
-  test "$(git rev-parse "refs/tags/$release_tag^{commit}")" = "$source_commit"
+  release_commit="$(git rev-parse "refs/tags/$release_tag^{commit}")"
+  test "$(git rev-parse HEAD)" = "$release_commit"
+  git merge-base --is-ancestor "$source_commit" "$release_commit"
+  git diff --exit-code "$source_commit" "$release_commit" -- skills/agentdesk tools
   PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'
   test -z "$(git status --porcelain=v1 --untracked-files=all)"
 
+  git checkout --quiet --detach "$source_commit"
+  test "$(git rev-parse HEAD)" = "$source_commit"
   python3 -IB tools/build_skill_release.py \
     --source skills/agentdesk --destination "$release_dir" --release-id "$release_tag"
+  git checkout --quiet --detach "$release_commit"
   python3 -IB tools/activate_skill_release.py \
     --release-directory "$release_dir" --install-link "$install_link" \
     --expected-release "$release_tag" --dry-run
@@ -68,7 +73,7 @@ PY
 )
 ```
 
-仓库中的 `release-manifest.json` 保留开发身份。请从上面的 Tag 构建，不要直接把源码目录复制到安装位置。安装后在目标项目的新会话中显式调用 Skill。
+仓库中的 `release-manifest.json` 保留开发身份。发布 Tag 包含封版文档和测试修正。上面的命令会在新克隆内切换到实测提交构建，再回到发布 Tag。跳过这一步会改变包摘要。安装后在目标项目的新会话中显式调用 Skill。保留旧项目依赖的只读包。
 
 ## 快速开始
 
@@ -94,11 +99,11 @@ PY
 
 AgentDesk is a local Codex Skill for multi-agent development in a Git repository. Each role works in a separate visible conversation and linked worktree. The PM collects Git-backed deliveries, reviews each implementation independently, and verifies integration. Host permissions still apply.
 
-Use the installation block above on macOS or Linux with Git and Python 3.9+. It checks out the pinned tag, runs the tests, verifies the built bundle and activates the local Skill. Existing projects keep their pinned versions. To try a read-only check, open a new Codex conversation in the target repository and ask the following.
+For v0.3.0-beta.8, use the [installation block above](#安装) on macOS or Linux with Git and Python 3.9+. The installer tests the release tag, compares the Skill and tools with the pinned source commit, builds from that commit to preserve project locks, and verifies the bundle before activation. Existing projects keep their pinned versions. To try a read-only check, open a new Codex conversation in the target repository and ask the following.
 
 > Use $agentdesk to inspect this project and recommend a minimal team and parallel tasks. Do not write files or create conversations yet.
 
-See the [release notes](docs/releases/v0.3.0-beta.2.md) for verification data and limitations. This is a beta release.
+See the [release notes](docs/releases/v0.3.0-beta.8.md) for verification data and limitations. This is a beta release.
 
 ## License / 许可证
 

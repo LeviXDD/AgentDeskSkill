@@ -78,11 +78,30 @@ class ReleaseSmokeTests(unittest.TestCase):
             self.assertTrue((REPO_ROOT / relative).is_file(), relative)
 
         readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn('release_tag="v0.3.0-beta.2"', readme)
-        self.assertIn('source_commit="923e4f86dcfd6b0e8822ac81bd513ad70c4421ae"', readme)
-        self.assertIn('bundle_sha256="e3f931db49cbc4fea141a91c735559d1d3735a28ab6eacfc3b9b36b7df1a98c1"', readme)
+        self.assertIn('release_tag="v0.3.0-beta.8"', readme)
+        self.assertIn('source_commit="f6b202d781c1858fd4532575baa4e600d30c4d20"', readme)
+        self.assertIn('bundle_sha256="1099ee9cb9b8025b5dc524a57a58a8214055291ae78d9d8cb73cec7367302e93"', readme)
+        notes = (REPO_ROOT / "docs/releases/v0.3.0-beta.8.md").read_text(encoding="utf-8")
+        guide = (REPO_ROOT / "docs/agentdesk-v3.md").read_text(encoding="utf-8")
+        for key in ("release_tag", "source_commit", "bundle_sha256"):
+            value = re.search(rf'^  {key}="([^"]+)"$', readme, re.MULTILINE)
+            self.assertIsNotNone(value, key)
+            self.assertIn(value.group(1), notes, key)
+        self.assertIn("version=v0.3.0-beta.8", guide)
         self.assertIn('record["bundle"]["sha256"] != digest', readme)
         self.assertIn("--branch \"$release_tag\"", readme)
+        steps = [
+            'git merge-base --is-ancestor "$source_commit" "$release_commit"',
+            'git diff --exit-code "$source_commit" "$release_commit" -- skills/agentdesk tools',
+            'python3 -m unittest discover',
+            'git checkout --quiet --detach "$source_commit"',
+            'test "$(git rev-parse HEAD)" = "$source_commit"',
+            'python3 -IB tools/build_skill_release.py',
+            'git checkout --quiet --detach "$release_commit"',
+            'python3 -IB tools/activate_skill_release.py',
+        ]
+        positions = [readme.index(step) for step in steps]
+        self.assertEqual(positions, sorted(positions))
         self.assertIn("--source skills/agentdesk", readme)
         self.assertIn("--release-id \"$release_tag\"", readme)
         self.assertIn("--expected-release \"$release_tag\"", readme)
@@ -137,7 +156,7 @@ class ReleaseSmokeTests(unittest.TestCase):
             content = document.read_text(encoding="utf-8")
             for block in re.findall(r"```bash\n(.*?)```", content, re.DOTALL):
                 if (
-                    'release_tag="v0.3.0-beta.2"' in block
+                    'release_tag="v0.3.0-beta.8"' in block
                     or 'release_tag="v0.2.1-beta"' in block
                     or 'backup_path="$backup_root/agentdesk-legacy-backup"' in block
                 ):
@@ -178,6 +197,8 @@ class ReleaseSmokeTests(unittest.TestCase):
             "scripts/v3.py",
             "scripts/v3_pm.py",
             "scripts/v3_check.py",
+            "scripts/v3_focus.py",
+            "scripts/v3_submit.py",
             "scripts/v3_inspect.py",
             "scripts/v3_git.py",
             "scripts/v3_runtime.py",

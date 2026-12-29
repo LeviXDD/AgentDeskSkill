@@ -1,16 +1,26 @@
 # AgentDesk 用户文档
 
-## V3 · v0.3.0-beta.2
+## V3 · v0.3.0-beta.8 冻结版
 
 | 我想做什么 | 从这里开始 |
 | --- | --- |
 | 安装、首次只读检查、授权岗位 | [安装和快速开始](../README.md#安装) |
-| 规划任务、收取交付、独立验收 | [V3 使用指南](agentdesk-v3.md) |
+| 核对版本、查看对照数据与限制 | [发布说明](releases/v0.3.0-beta.8.md) |
+| 给 PM 或岗位交办任务 | [V3 使用指南](agentdesk-v3.md) · [岗位执行](../skills/agentdesk/references/v3-worker.md) |
+| 区分 PM 直发与外层转交 | [派发与等待](../skills/agentdesk/references/v3-pm.md#派发与等待) |
+| 独立复测、退回、合并和回归 | [审查与集成](../skills/agentdesk/references/v3-review.md) |
+| 压缩或中断后复用原岗 | [恢复与对账](../skills/agentdesk/references/v3-recovery.md) |
 | 检查安装包或回退本机入口 | [核验与回退](agentdesk-v3.md#核验安装与回退) |
-| 从中断处继续 | [恢复与对账](../skills/agentdesk/references/v3-recovery.md) |
-| 查看版本身份、实测结果和已知限制 | [发布说明](releases/v0.3.0-beta.2.md) |
+| 盘点 V2 项目，评估迁移条件 | [迁移指南](../skills/agentdesk/references/migration-v2-v3.md) |
 
-已有项目先读项目锁并保留对应的只读包。切换本机入口不会变更进行中的任务或迁移协议。
+已有项目先读版本锁并保留对应的只读包。切换本机入口不会改变进行中的任务或迁移协议。
+
+## V3 历史记录
+
+[beta.2 冻结版](releases/v0.3.0-beta.2.md) 保留当时的安装与回退指南。以下候选记录用于了解演进过程，文中的默认版本和实验结论仅对应当时的环境。
+
+- [beta.3 有锁迁移](releases/v0.3.0-beta.3.md) · [beta.4 旧项目认领与恢复](releases/v0.3.0-beta.4.md)
+- [beta.5 批量调度](releases/v0.3.0-beta.5.md) · [beta.6 隔离验收与集成](releases/v0.3.0-beta.6.md) · [beta.7 执行岗上下文](releases/v0.3.0-beta.7.md)
 
 ## V2 历史文档
 

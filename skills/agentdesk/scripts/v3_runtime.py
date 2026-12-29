@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 import stat
+import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -76,16 +77,25 @@ def _regular(info):
 
 
 @contextmanager
-def lock(root, project_id):
+def lock(root, project_id, *, timeout=0):
     """Keep a stable lock inode separate from the replaceable state file."""
     with _storage(root, project_id, True) as directory:
         fd = os.open("session.lock", os.O_RDWR | os.O_CREAT | _FILE, 0o600, dir_fd=directory)
         try:
             _regular(os.fstat(fd))
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as exc:
-                raise ValueError("project busy; retry after the current operation") from exc
+            # Only wait for admission. The caller's operation is never replayed.
+            deadline = time.monotonic() + timeout
+            delay = 0.025
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError as exc:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise ValueError("project busy; retry after the current operation") from exc
+                    time.sleep(min(delay, remaining))
+                    delay = min(delay * 2, 0.25)
             yield
         finally:
             os.close(fd)
@@ -146,6 +156,42 @@ def write(root, project_id, data):
 
 def _text(field):
     return isinstance(field, str) and field.strip() == field and field.isprintable() and bool(field)
+
+
+def _empty_launch_refs(launch):
+    # Codex may checkpoint a completely empty launch tree between turns.
+    # Accept only direct references to the canonical empty tree, never commits.
+    checkpoint = re.compile(r"refs/codex/turn-diffs/checkpoints/[0-9a-f]{64}/[0-9a-f]{64}/"
+                            r"[0-9]{13}/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+    rows = git(launch, "for-each-ref", "--format=%(refname)%09%(objecttype)%09%(objectname)%09%(symref)")
+    for row in rows.splitlines():
+        name, kind, oid, symbolic = row.split("\t")
+        if (not checkpoint.fullmatch(name) or symbolic or kind != "tree"
+                or oid != "4b825dc642cb6eb9a060e54bf8d69288fbee4904"):
+            return False
+    return True
+
+
+def pm_anchor(root, host_cwd, project_roots):
+    """V2 only: an empty host launch repo is distinct from the PM's actual control tree.
+
+    The operator attests both paths belong to one host project. Never infer this
+    from names or redirect any Git write to the launch directory.
+    """
+    if not (_text(host_cwd) and isinstance(project_roots, list)
+            and len(project_roots) == 2 and all(map(_text, project_roots))
+            and set(project_roots) == {str(root), host_cwd} and host_cwd != str(root)):
+        raise ValueError("须显式核对同一宿主项目的 PM 启动目录和控制树 project_roots")
+    launch = Path(host_cwd)
+    if (not launch.is_absolute() or str(launch.resolve(strict=True)) != host_cwd
+            or launch in root.parents or root in launch.parents
+            or not (root / ".git").is_dir() or not (launch / ".git").is_dir()
+            or {p.name for p in launch.iterdir()} != {".git"}
+            or _repository(launch) != (launch, launch / ".git")
+            or not _empty_launch_refs(launch) or git(launch, "rev-list", "--all", "-1")
+            or git(launch, "ls-files", "-z")
+            or git(launch, "worktree", "list", "--porcelain", "-z").count("worktree ") != 1):
+        raise ValueError("PM 启动目录不是独立空仓库，禁止跨仓绑定")
 
 
 def route(data, role):
