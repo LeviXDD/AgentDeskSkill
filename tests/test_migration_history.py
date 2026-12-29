@@ -123,6 +123,9 @@ class HistoricalTransport(unittest.TestCase):
         self.runtime = Path(temp.name).resolve()
         self.main = self.runtime / "copy"
         flow.git(self.runtime, "clone", "-q", "--no-local", str(self.base), str(self.main))
+        # A clone does not inherit the source repository's local author identity.
+        flow.git(self.main, "config", "--local", "user.name", "Local Test")
+        flow.git(self.main, "config", "--local", "user.email", "test@example.invalid")
         self.ledger = json.loads((self.main / STATE).read_text())
         self.receipt = self.runtime / "transport-receipts.yaml"
         sent, callback = {}, {}

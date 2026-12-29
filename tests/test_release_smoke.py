@@ -90,6 +90,18 @@ class ReleaseSmokeTests(unittest.TestCase):
         self.assertIn("version=v0.3.0-beta.8", guide)
         self.assertIn('record["bundle"]["sha256"] != digest', readme)
         self.assertIn("--branch \"$release_tag\"", readme)
+        steps = [
+            'git merge-base --is-ancestor "$source_commit" "$release_commit"',
+            'git diff --exit-code "$source_commit" "$release_commit" -- skills/agentdesk tools',
+            'python3 -m unittest discover',
+            'git checkout --quiet --detach "$source_commit"',
+            'test "$(git rev-parse HEAD)" = "$source_commit"',
+            'python3 -IB tools/build_skill_release.py',
+            'git checkout --quiet --detach "$release_commit"',
+            'python3 -IB tools/activate_skill_release.py',
+        ]
+        positions = [readme.index(step) for step in steps]
+        self.assertEqual(positions, sorted(positions))
         self.assertIn("--source skills/agentdesk", readme)
         self.assertIn("--release-id \"$release_tag\"", readme)
         self.assertIn("--expected-release \"$release_tag\"", readme)

@@ -16,7 +16,7 @@
 
 ## 安装
 
-在可写目录运行下方命令可安装 beta.8。**Tag 中的 README 仍展示 beta.2，请使用本页命令。** 它从固定 Tag 拉取源码，运行测试，核对源码提交和包摘要，再将本机 Skill 入口指向只读包。若目标目录已存在会停止，已安装同版可直接[核验或回退](docs/agentdesk-v3.md#核验安装与回退)。
+在可写目录运行下方命令可安装 beta.8。命令会在新克隆的发布 Tag 上运行测试，确认 Skill 和构建工具与实测提交完全相同，再从该提交构建并核对包摘要，最后切换本机入口。若目标目录已存在会停止，已安装同版可直接[核验或回退](docs/agentdesk-v3.md#核验安装与回退)。
 
 ```bash
 (
@@ -42,16 +42,21 @@
     exit 1
   fi
 
-  git clone --depth 1 --branch "$release_tag" \
+  git clone --single-branch --branch "$release_tag" \
     https://github.com/LeviXDD/AgentDeskSkill.git "$repo_dir"
   cd "$repo_dir"
-  test "$(git rev-parse HEAD)" = "$source_commit"
-  test "$(git rev-parse "refs/tags/$release_tag^{commit}")" = "$source_commit"
+  release_commit="$(git rev-parse "refs/tags/$release_tag^{commit}")"
+  test "$(git rev-parse HEAD)" = "$release_commit"
+  git merge-base --is-ancestor "$source_commit" "$release_commit"
+  git diff --exit-code "$source_commit" "$release_commit" -- skills/agentdesk tools
   PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'
   test -z "$(git status --porcelain=v1 --untracked-files=all)"
 
+  git checkout --quiet --detach "$source_commit"
+  test "$(git rev-parse HEAD)" = "$source_commit"
   python3 -IB tools/build_skill_release.py \
     --source skills/agentdesk --destination "$release_dir" --release-id "$release_tag"
+  git checkout --quiet --detach "$release_commit"
   python3 -IB tools/activate_skill_release.py \
     --release-directory "$release_dir" --install-link "$install_link" \
     --expected-release "$release_tag" --dry-run
@@ -68,7 +73,7 @@ PY
 )
 ```
 
-仓库中的 `release-manifest.json` 保留开发身份。请从上面的 Tag 构建，不要直接把源码目录复制到安装位置。安装后在目标项目的新会话中显式调用 Skill。保留旧项目依赖的只读包。
+仓库中的 `release-manifest.json` 保留开发身份。发布 Tag 包含封版文档和测试修正。上面的命令会在新克隆内切换到实测提交构建，再回到发布 Tag。跳过这一步会改变包摘要。安装后在目标项目的新会话中显式调用 Skill。保留旧项目依赖的只读包。
 
 ## 快速开始
 
@@ -94,7 +99,7 @@ PY
 
 AgentDesk is a local Codex Skill for multi-agent development in a Git repository. Each role works in a separate visible conversation and linked worktree. The PM collects Git-backed deliveries, reviews each implementation independently, and verifies integration. Host permissions still apply.
 
-For v0.3.0-beta.8, use the [installation block above](#安装) on macOS or Linux with Git and Python 3.9+. The tagged snapshot still shows the previous installer. It checks out the pinned tag, runs the tests, verifies the built bundle and activates the local Skill. Existing projects keep their pinned versions. To try a read-only check, open a new Codex conversation in the target repository and ask the following.
+For v0.3.0-beta.8, use the [installation block above](#安装) on macOS or Linux with Git and Python 3.9+. The installer tests the release tag, compares the Skill and tools with the pinned source commit, builds from that commit to preserve project locks, and verifies the bundle before activation. Existing projects keep their pinned versions. To try a read-only check, open a new Codex conversation in the target repository and ask the following.
 
 > Use $agentdesk to inspect this project and recommend a minimal team and parallel tasks. Do not write files or create conversations yet.
 
