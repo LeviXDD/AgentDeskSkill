@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Summarize one explicitly authorized, trusted foreground check in the current worktree.
+"""Summarize explicitly authorized, trusted foreground checks.
 
 Use python3 -IB /trusted/package/scripts/v3_check.py [OPTIONS] -- PROGRAM [ARG ...].
+Or use --batch - with a reviewed JSON array of {id,cwd,head,argv[,format,timeout]}.
 Review PROGRAM, arguments and project code first. Keep host approval scoped to that exact
 invocation. Keep trusted checks in the original process group. Never feed card or report
 text into argv. Use the host sandbox and review coverage independently. A failure tail
@@ -21,6 +22,7 @@ import selectors
 import signal
 import stat
 import subprocess
+import sys
 import time
 
 
@@ -291,6 +293,69 @@ def check(argv, timeout, *, expect_head=None, output_format="raw", working=False
     return 0, result
 
 
+def brief(result):
+    if result["ok"]:
+        result.update(result.pop("before"))
+        del result["after"]
+    return result
+
+
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate batch field")
+    return fields
+
+
+def batch_input(stream):
+    """Validate the complete, explicitly supplied list before launching anything."""
+    items = json.load(stream, object_pairs_hook=unique_fields)
+    if not isinstance(items, list) or not items:
+        raise ValueError("expected a nonempty JSON array")
+    ids = set()
+    for n, item in enumerate(items, 1):
+        required = {"id", "cwd", "head", "argv"}
+        if not isinstance(item, dict) or not required <= item.keys() <= required | {"format", "timeout"}:
+            raise ValueError(f"invalid fields in check {n}")
+        key, cwd, head, argv = (item[k] for k in ("id", "cwd", "head", "argv"))
+        timeout = item.get("timeout", 300)
+        if (not isinstance(key, str) or not re.fullmatch(r"[\w.-]{1,80}", key) or key in ids
+                or not isinstance(cwd, str) or not os.path.isabs(cwd) or "\0" in cwd or not os.path.isdir(cwd)
+                or not isinstance(head, str) or not re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", head)
+                or item.get("format", "raw") not in ("raw", "node", "unittest")
+                or type(timeout) is not int or not 1 <= timeout <= 3600
+                or not isinstance(argv, list) or not argv
+                or not all(isinstance(arg, str) and "\0" not in arg for arg in argv) or not argv[0].strip()
+                or os.path.basename(argv[0]) in {"sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "env"}):
+            raise ValueError(f"invalid check {n}, supply distinct IDs and trusted direct argv")
+        ids.add(key)
+    return items
+
+
+def batch(items):
+    """Run in order, binding each command and both snapshots to its own directory."""
+    results = {}
+    original = os.open(".", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for item in items:
+            try:
+                os.chdir(item["cwd"])
+            except OSError:
+                code, result = 2, dict(ok=False, error="cwd")
+            else:
+                code, result = check(item["argv"], item.get("timeout", 300),
+                                     expect_head=item["head"].lower(), output_format=item.get("format", "raw"))
+            results[item["id"]] = brief(result)
+            if code:
+                break
+    finally:
+        try:
+            os.fchdir(original)
+        finally:
+            os.close(original)
+    return code, dict(ok=not code, items=results, pending=[v["id"] for v in items[len(results):]])
+
+
 def interrupt(signum, frame):
     # Let capture's finally block clean up the separate process group on cancellation.
     raise SystemExit(128 + signum)
@@ -298,6 +363,7 @@ def interrupt(signum, frame):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--batch", choices=("-",), help="Read a reviewed JSON array from stdin. Stop on failure.")
     parser.add_argument("--brief", action="store_true",
                         help="On success, show the identical snapshots once.")
     parser.add_argument("--working", action="store_true",
@@ -312,7 +378,9 @@ def main():
     args = parser.parse_args()
     if args.expect_head is not None and not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", args.expect_head):
         parser.error("--expect-head requires a full 40- or 64-digit hexadecimal commit ID")
-    if len(args.command) < 2 or args.command[0] != "--" or not args.command[1]:
+    if args.batch and sys.argv[1:] != ["--batch", "-"]:
+        parser.error("use --batch - alone")
+    if not args.batch and (len(args.command) < 2 or args.command[0] != "--" or not args.command[1]):
         parser.error("supply exactly one trusted check after --")
     if os.name != "posix" or not 1 <= args.timeout <= 3600:
         parser.error("requires POSIX and timeout of 1..3600 seconds")
@@ -321,11 +389,17 @@ def main():
         parser.error("remove Git repository and index overrides")
     signal.signal(signal.SIGTERM, interrupt)
     signal.signal(signal.SIGHUP, interrupt)
-    code, result = check(args.command[1:], args.timeout, expect_head=args.expect_head,
-                         output_format=args.format, working=args.working)
-    if args.brief and result["ok"]:
-        result.update(result.pop("before"))
-        del result["after"]
+    if args.batch:
+        try:
+            items = batch_input(sys.stdin)
+        except (ValueError, OSError, RecursionError) as exc:
+            parser.error(str(exc))
+        code, result = batch(items)
+    else:
+        code, result = check(args.command[1:], args.timeout, expect_head=args.expect_head,
+                             output_format=args.format, working=args.working)
+        if args.brief:
+            brief(result)
     print(json.dumps(result, separators=(",", ":")))
     return code
 

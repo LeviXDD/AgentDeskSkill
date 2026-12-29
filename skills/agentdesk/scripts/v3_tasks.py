@@ -73,7 +73,7 @@ def reasons(root, head, t, tasks):
         if key == t["id"] or not (active(other) or phase(other, {}) == "integrating"):
             continue
         ref = other["spec"]
-        if active(other) and spec["role"] == ref["role"]:
+        if spec["role"] == ref["role"]:
             result.append("岗位忙 " + key)
         elif overlap(spec["paths"], ref["paths"]) or set(spec.get("surfaces", [])) & set(ref.get("surfaces", [])):
             result.append("范围冲突 " + key)

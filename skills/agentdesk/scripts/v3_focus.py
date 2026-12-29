@@ -9,6 +9,12 @@ def _short(items):
             "truncated": len(items) > 8 or any(len(s) > 160 for s in items[:8])}
 
 
+def pending(root):
+    status = git(root, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all",
+                 "--ignore-submodules=none")
+    return _short(status.rstrip("\0").split("\0") if status else [])
+
+
 def focus(root, t, roles, head, resumed):
     spec, base = t["spec"], latest(t)["base"]
     role = spec["role"]
@@ -21,9 +27,8 @@ def focus(root, t, roles, head, resumed):
         # Preserve every dirty path, including unrelated changes. Never auto-stage on resume.
         check_history(root, base, head, spec["paths"], spec.get("blocked", []))
         changes = verify_changes(root, base, head, spec["paths"], spec.get("blocked", []))
-        status = git(root, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all")
         info.update(mode="reconcile", head=head, committed=_short(changes),
-                    pending=_short(status.rstrip("\0").split("\0") if status else []))
+                    pending=pending(root))
         return info
     if len(t["runs"]) > 1:
         return info

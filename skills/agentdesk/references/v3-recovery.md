@@ -1,8 +1,10 @@
 # 从中断处继续
 
-执行岗中断先停止并行写入，核实角色、工作树、票据、来源与权限。原接单仍在且无候选时用原 start 续查，reconcile 核对 base、head、committed 和 pending，截断或有差异查完整 git status、暂存和未暂存差异及实际文件。保留所有改动，不能凭路径认领。未提交续做后重测，已提交核对实现后续交付，已有报告交 PM 核验。缺失接单或身份有变先交 PM 对账。历史摘要只提供定位，不能证明验收或授权。仅在无在途工作、交付已验收且工作树干净时考虑宿主提供的上下文整理，保留原岗及用户待办。
+原岗位压缩、中断或事实不明时，不依赖是否收到压缩通知。停止同范围写入，核对版本、最新用户指令、授权、项目、真实会话和工作树。原 PM 用 focus 只读核对当前控制 HEAD、在途目标和 revision、原票据、候选、待办及残留验收树。终态只计数。缺绑定或现场变动用下方流程。只查询进度用 status。
 
-PM 暂停新派发。用 detect 核实版本，保全改动、分支和工作树。在控制分支只读 recover，dirty 仅指 PM 工作树。询问进度只用 status，不接管或收取。禁止重置、强推或盲目重派。
+执行岗在原树用 `focus T001 --ticket <原票据>`。票据遗失可省略参数再与原消息核对。只读结果不接单。verify_offer 或 investigate 须与 PM 核实后决定是否 start。reported 保留报告，returned 等新票，held 或 closed 停止。已有接单时按 resume、reconcile 或 verify_impl 核对 base、head、committed 和 pending，截断或有差异查完整 git status、暂存和未暂存差异及实际文件。保留所有改动，不能凭路径认领。未提交续做后重测，已提交核对实现后续交付，已有报告交 PM 核验。缺失接单或身份有变先交 PM 对账。历史摘要只提供定位，不能证明验收或授权。仅在无在途工作、交付已验收且工作树干净时考虑宿主提供的上下文整理，保留原岗及用户待办。
+
+PM 恢复期间暂停新派发。用 detect 核实版本，保全改动、分支和工作树。在控制分支只读 recover，dirty 仅指 PM 工作树。询问进度只用 status，不接管或收取。禁止重置、强推或盲目重派。
 
 优先加 --brief 看 actions 及各卡 action，终态仅计数。看目标时去掉 --brief，看完整历史用 --full。dispatch 待派，approval 核实专项审批，verify_model 或 check_model 用 show 对照任务要求与宿主能力，均须核实授权和依赖。waiting 看 wait，held 先核实解除条件。旧 ready 可能已有票据，ready_without_wait 含待批或待核对模型的任务。没有待办也不能推定验收成功。
 

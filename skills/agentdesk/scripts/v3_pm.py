@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import secrets
 import subprocess
-from copy import deepcopy
+from copy import copy, deepcopy
 
 import v3_runtime as rt
 from v3_git import git, ancestor, commit
@@ -37,7 +37,7 @@ def route(root, config, data, role, meta):
     data["routes"][role]["observed"] = now()
 
 
-def bootstrap(root, a, obj):
+def bootstrap(root, a, obj, change):
     """Validate the entire new project plan before the first write."""
     require(detect(root)["protocol"] == "new", "已有项目须复核状态，不能重复初始化")
     project, pm = obj["project"], obj["pm"]
@@ -49,12 +49,12 @@ def bootstrap(root, a, obj):
     encode(config)
     data = {}
     route(root, config, data, "PM", pm)
-    return plan(root, commit(root), config, {}, data, a, obj, new=True)
+    return plan(root, commit(root), config, {}, data, a, obj, change, new=True)
 
 
-def plan(root, head, config, tasks, data, a, obj, new=False):
+def plan(root, head, config, tasks, data, a, obj, change, new=False):
     fields = {"head", "tasks"} | ({"project", "pm"} if new else set())
-    require(set(obj) == fields and head == obj["head"], "计划字段或基线不符，先 recover，禁止盲重试")
+    require(set(obj) - {"stage"} == fields and head == obj["head"], "计划字段或基线不符，先 recover，禁止盲重试")
     require(isinstance(obj["tasks"], list) and obj["tasks"], "需要非空 tasks 数组")
     clean(root)
     batch = []
@@ -81,16 +81,43 @@ def plan(root, head, config, tasks, data, a, obj, new=False):
         rows.append(row)
     for t in batch:
         t["runs"].clear()
+    # Caller supplies live role metadata, never task numbers or tickets. A new
+    # reservation requires a new branch, so verify its authorized starting point.
+    targets = obj.get("stage")
+    ready = [r for r in rows if "wait" not in r]
+    if "stage" in obj:
+        require(isinstance(targets, dict) and targets and len(targets) == len(ready)
+                and set(targets) == {r["role"] for r in ready}, "stage 须逐一列出本批可派岗位")
+        staged = deepcopy(data)
+        for role, item in targets.items():
+            require(isinstance(item, dict) and set(item) in ({"meta", "from"}, {"meta", "reuse"}),
+                    "计划准备须传 meta 和 from 或 reuse")
+            _, _, branch = check_tree(root, head, config, tasks, data, staged, role, item)
+            require(not branch or "reuse" in item, "新计划仅支持新 detached 树或已审查的原分支")
     if not a.apply:
         return {"preview": rows, "head": head}
+
+    def apply(base):
+        result = reserve(root, base, config, tasks, batch, rows)
+        if targets:
+            jobs = {r["id"]: dict(targets[r["role"]], ticket=r["ticket"]) for r in ready}
+
+            def offer(state, key, ticket):
+                args = copy(a)
+                args.command, args.key, args.ticket = "offer", key, ticket
+                return change(root, result["head"], config, tasks, state, args, {})["message"]
+
+            result.update(stage(root, result["head"], config, tasks, data, jobs, offer))
+        return result
+
     if new:
         # This fresh ID is unreachable by other Skill writers until the project commit.
         with rt.lock(root, config["id"]):
             require(git(root, "symbolic-ref", "HEAD") == config["branch"], "控制分支变动")
             head = save(root, head, PROJECT, config, "init", new=True)
             rt.write(root, config["id"], data)
-            return reserve(root, head, config, tasks, batch, rows)
-    return reserve(root, head, config, tasks, batch, rows)
+            return apply(head)
+    return apply(head)
 
 
 def reserve(root, head, config, tasks, batch, rows):
@@ -125,6 +152,21 @@ def reusable(tasks, data, role, branch, tip):
     return False
 
 
+def check_tree(root, head, config, tasks, data, staged, role, item):
+    route(root, config, staged, role, item["meta"])
+    tree = Path(rt.route(staged, role)["cwd"])
+    clean(tree)
+    tip = commit(tree)
+    branch = git(tree, "branch", "--show-current")
+    if "reuse" in item:
+        require(branch and "refs/heads/" + branch != config["branch"] and item["reuse"] == tip
+                and reusable(tasks, data, role, branch, tip), "仅复用原岗位已审查的交付分支，先核对现场")
+    elif not branch:
+        require(tip == item.get("from") and ancestor(root, tip, head),
+                "新工作树须提供已核验且在控制分支历史内的 from")
+    return tree, tip, branch
+
+
 def stage(root, head, config, tasks, data, obj, offer):
     """Preflight all jobs. Leave any previous branch and its report intact."""
     require(obj, "需要任务到岗位的映射")
@@ -136,22 +178,13 @@ def stage(root, head, config, tasks, data, obj, offer):
         require(set(item) in ({"ticket", "meta"}, {"ticket", "meta", "from"}, {"ticket", "meta", "reuse"}) and
                 active(t) and not run.get("delivery") and not t.get("hold") and
                 item["ticket"] == run["ticket"] and not ack(data, run) and
-                run["ticket"] not in data.get("sent", {}), "仅准备原票据、未发送且未接单的任务")
+                run["ticket"] not in data.get("sent", {}) and run["ticket"] not in data.get("relay_hints", {}),
+                "仅准备原票据、未发送且未接单的任务")
         spec_frozen(root, t)
         require(not candidate_reports(root, t), "发现交付，请先收取或恢复")
-        route(root, config, staged, role, item["meta"])
-        tree = Path(rt.route(staged, role)["cwd"])
-        clean(tree)
-        tip = commit(tree)
-        branch = git(tree, "branch", "--show-current")
+        tree, tip, branch = check_tree(root, head, config, tasks, data, staged, role, item)
         name = "agentdesk/" + run["ticket"]
         create = not branch or "reuse" in item
-        if "reuse" in item:
-            require(branch and "refs/heads/" + branch != config["branch"] and item["reuse"] == tip
-                    and reusable(tasks, data, role, branch, tip), "仅复用原岗位已审查的交付分支，先核对现场")
-        elif not branch:
-            require(tip == item.get("from") and ancestor(root, tip, head),
-                    "新工作树须提供已核验且在控制分支历史内的 from")
         if create:
             require(not git(root, "for-each-ref", "--format=%(refname)", "refs/heads/" + name),
                     "目标分支已存在，先恢复")

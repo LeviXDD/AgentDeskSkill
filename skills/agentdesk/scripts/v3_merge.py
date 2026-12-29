@@ -99,7 +99,7 @@ def merge(root, head, config, tasks, data, obj):
         require(not overlap(paths, scopes), "本批次文件与目录范围冲突")
         scopes.extend(paths)
         jobs[key] = _preflight(root, head, config, tasks, data, tasks[key], report)
-    merged, skipped = [], []
+    merged, skipped, proof = [], [], {}
     for key, (impl, included) in jobs.items():
         t = tasks[key]
         _source(root, config, data, t, obj["reports"][key])
@@ -107,7 +107,9 @@ def merge(root, head, config, tasks, data, obj):
         if included:
             skipped.append(key)
         else:
+            previous = head
             head = _apply(root, branch, head, t, impl)
+            proof[key] = dict(commit=head, parents=[previous, impl], exact_delta=True)
             merged.append(key)
         accepted(root, head, t, config["roles"], impl=impl)
-    return dict(head=head, merged=merged, skipped=skipped, next="在此 HEAD 实际回归后再 finish")
+    return dict(head=head, merged=merged, skipped=skipped, verified=proof, next="在此 HEAD 实际回归后再 finish")
