@@ -148,8 +148,8 @@ class ReleaseSmokeTests(unittest.TestCase):
     def test_public_release_shell_blocks_are_fail_fast_and_valid(self) -> None:
         documents = (
             REPO_ROOT / "README.md",
-            REPO_ROOT / "docs" / "03-getting-started.md",
-            REPO_ROOT / "docs" / "10-sharing-and-portability.md",
+            REPO_ROOT / "docs" / "archive" / "v2" / "03-getting-started.md",
+            REPO_ROOT / "docs" / "archive" / "v2" / "10-sharing-and-portability.md",
         )
         selected_blocks: list[tuple[Path, str]] = []
         for document in documents:
@@ -162,8 +162,10 @@ class ReleaseSmokeTests(unittest.TestCase):
                 ):
                     selected_blocks.append((document, block))
 
-        # One shared V3 install, two historical V2 installs and a legacy backup.
-        self.assertEqual([1, 1, 2], [sum(path == doc for path, _ in selected_blocks)
+        # The V2 quick start now links to the single archived install and backup.
+        self.assertIn("](10-sharing-and-portability.md#构建并激活-v021-beta)",
+                      documents[1].read_text(encoding="utf-8"))
+        self.assertEqual([1, 0, 2], [sum(path == doc for path, _ in selected_blocks)
                                      for doc in documents])
         for document, block in selected_blocks:
             self.assertIn("(\n  set -eu\n", block, str(document))

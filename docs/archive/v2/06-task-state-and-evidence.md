@@ -1,6 +1,6 @@
 # 任务、状态与证据
 
-> 本页保留 V2 的历史流程。新项目请从 [V3 使用指南](agentdesk-v3.md) 开始，已有项目按各自的版本锁执行。
+> 本页保留 V2 的历史流程。新项目请从 [V3 使用指南](../../agentdesk-v3.md) 开始，已有项目按各自的版本锁执行。
 
 AgentDesk 不使用一个模糊的“完成”字段描述所有事情。规格、执行、传输、交付、验收和集成分别有自己的标识和状态。
 
@@ -189,4 +189,4 @@ depends_on:
 
 回调 ID 的低层规则目前也有一个边界缺口：一处把 ID 绑定 attempt，另一处把它描述为交付事实。修复前采用最保守做法——一个 attempt 一旦已经发布 report/callback，就不再用同一 ID 发送不同 payload；如果要形成新的交付事实，关闭旧 attempt 并创建新 attempt。单纯传输重试始终复用原 ID 和原 payload。
 
-完整字段和迁移表以[核心协议](../skills/agentdesk/references/protocol.md)与[Schema 参考](../skills/agentdesk/references/schemas-and-templates.md)为准。
+完整字段和迁移表以[核心协议](../../../skills/agentdesk/references/protocol.md)与[Schema 参考](../../../skills/agentdesk/references/schemas-and-templates.md)为准。
