@@ -1,8 +1,10 @@
 # AgentDesk 文档目录
 
-[项目首页](../README.md) · [冻结版 v0.3.0-beta.8](https://github.com/LeviXDD/AgentDeskSkill/tree/v0.3.0-beta.8) · [V2 归档](archive/v2/README.md)
+[项目首页](../README.md) · [English](../README.en.md) · [冻结版 v0.3.0-beta.8](https://github.com/LeviXDD/AgentDeskSkill/tree/v0.3.0-beta.8) · [V2 归档](archive/v2/README.md)
 
-**第一次使用先读 03。** 已有项目中途停下，先看 [02 的恢复表](02-协作架构与恢复机制.md#从哪里继续)。评估选型或计划维护时，依次读 04 和 05。
+**第一次使用**　[让 Codex 帮你安装](../README.md#安装)，再跟着 [03 做一个待办清单](03-安装与使用指南.md) · [English tutorial](quickstart.en.md)。
+
+已有项目中途停下，先看 [02 的恢复表](02-协作架构与恢复机制.md#从哪里继续)。评估选型或计划维护时，依次读 04 和 05。
 
 ## 五篇核心文档
 
