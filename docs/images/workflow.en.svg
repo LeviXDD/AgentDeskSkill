@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 358" width="960" height="358" role="img" aria-labelledby="title desc">
+  <title id="title">From a request to a verified local result</title>
+  <desc id="desc">You and the PM agree on scope. Frontend and backend work in parallel. The PM retests each change, returns failed work, and waits for your approval to merge and test the combined result. After a pause, check the original work first.</desc>
+  <rect width="960" height="358" rx="20" fill="#101b30"/>
+  <g fill="none" stroke="#adc2df" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M196 134H218M218 134V83Q218 68 233 68H238M218 134V185Q218 200 233 200H238"/>
+    <path d="M231 61L238 68 231 75M231 193L238 200 231 207"/>
+    <path d="M444 68H455Q469 68 469 82V186Q469 200 455 200H444M469 134H487M480 127L487 134 480 141"/>
+    <path d="M677 134H716M709 127L716 134 709 141"/>
+    <path d="M585 193V253Q585 268 570 268H235Q207 268 207 244V145" stroke="#fabe76" stroke-dasharray="5 6"/>
+    <path d="M201 152L207 144 213 152" stroke="#fabe76"/>
+  </g>
+  <g fill="#adc2df"><circle cx="218" cy="134" r="4"/><circle cx="469" cy="134" r="4"/></g>
+  <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif">
+    <rect x="20" y="75" width="176" height="118" rx="15" fill="#1b3051" stroke="#466893" stroke-width="1.5"/>
+    <g transform="translate(94 90)" fill="none" stroke="#9dcafe" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h24v17H13l-7 6v-6H2zM8 9h12M8 14h7"/></g>
+    <text x="108" y="145" text-anchor="middle" font-size="22" font-weight="700" fill="#f5f8ff">You + PM</text>
+    <text x="108" y="172" text-anchor="middle" font-size="17" font-weight="500" fill="#c7dbf5">Agree on scope</text>
+    <rect x="246" y="22" width="198" height="92" rx="15" fill="#172e42" stroke="#34637b" stroke-width="1.5"/>
+    <g transform="translate(283 42)" fill="none" stroke="#73d9eb" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><rect x="0" y="0" width="24" height="19" rx="3"/><path d="M0 6h24"/></g>
+    <text x="317" y="59" text-anchor="start" font-size="21" font-weight="700" fill="#c3f3fc">Frontend</text>
+    <text x="345" y="90" text-anchor="middle" font-size="17" font-weight="500" fill="#c7dbf5">Page and controls</text>
+    <rect x="246" y="154" width="198" height="92" rx="15" fill="#172e42" stroke="#34637b" stroke-width="1.5"/>
+    <g transform="translate(283 171)" fill="none" stroke="#73d9eb" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><rect width="24" height="9" rx="3"/><rect y="14" width="24" height="9" rx="3"/><path d="M5 4.5h.6M5 18.5h.6"/></g>
+    <text x="317" y="191" text-anchor="start" font-size="21" font-weight="700" fill="#c3f3fc">Backend</text>
+    <text x="345" y="222" text-anchor="middle" font-size="17" font-weight="500" fill="#c7dbf5">API and data</text>
+    <text x="345" y="140" text-anchor="middle" font-size="16" font-weight="600" fill="#84d7e8">In parallel</text>
+    <rect x="494" y="75" width="183" height="118" rx="15" fill="#1b3051" stroke="#466893" stroke-width="1.5"/>
+    <g transform="translate(572 90)" fill="none" stroke="#9dcafe" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="10"/><path d="m6 11 4 4 6-7M19 19l7 7"/></g>
+    <text x="585" y="145" text-anchor="middle" font-size="22" font-weight="700" fill="#f5f8ff">PM review</text>
+    <text x="585" y="172" text-anchor="middle" font-size="17" font-weight="500" fill="#c7dbf5">Retest each task</text>
+    <rect x="724" y="75" width="216" height="118" rx="15" fill="#103935" stroke="#308779" stroke-width="1.5"/>
+    <g transform="translate(818 89)" fill="none" stroke="#6aedd0" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10V3h20v7M4 10v14h20V10M9 14l4 4 7-8"/></g>
+    <text x="832" y="145" text-anchor="middle" font-size="22" font-weight="700" fill="#bdfff0">You approve</text>
+    <text x="832" y="172" text-anchor="middle" font-size="17" font-weight="500" fill="#bceedf">Merge and test locally</text>
+    <rect x="265" y="252" width="262" height="32" rx="12" fill="#101b30"/>
+    <text x="396" y="274" text-anchor="middle" font-size="17" font-weight="600" fill="#ffd398">Return failed tasks for fixes</text>
+    <path d="M20 295H940" stroke="#31425c"/>
+    <g transform="translate(33 314)" fill="none" stroke="#a9c1df" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="11"/><path d="M9 8v8M15 8v8"/></g>
+    <text x="74" y="333" text-anchor="start" font-size="18" font-weight="700" fill="#eef4ff">Paused?</text>
+    <text x="172" y="333" text-anchor="start" font-size="18" font-weight="500" fill="#c9d9ee">Ask the original PM to check tasks, local edits and merges before resuming.</text>
+  </g>
+</svg>

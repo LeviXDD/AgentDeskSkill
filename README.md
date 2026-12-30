@@ -1,16 +1,40 @@
 # AgentDesk Skill
 
-**[v0.3.0-beta.8](docs/releases/v0.3.0-beta.8.md) · V3 冻结版**　[安装](#安装) · [快速开始](#快速开始) · [文档目录](docs/README.md) · [English](#english)
+**简体中文** · [English](README.en.md)　|　[安装](#安装) · [快速开始](#快速开始) · [协作流程](#协作流程) · [常见问题](#常见问题) · [v0.3.0-beta.8](docs/releases/v0.3.0-beta.8.md)
 
-在 Codex 里，直接和项目经理（PM）讨论目标。前端、后端等岗位各有一个你能看到的会话和独立的 Git 工作树。你可以查看进度、单独交办需求，也可以只和 PM 沟通。PM 收取真实提交、独立复测，获得合并授权后再集成和回归。
+**在 Codex 里和一个项目经理对话，让前端、后端分头工作。** 你随时能打开每个岗位的会话查看进度，也可以只跟项目经理（PM）说需求。PM 负责派单、独立验收和安排返工，等你同意后再合并代码。
 
-新项目先读[安装与使用指南](docs/03-安装与使用指南.md)。已有项目沿用锁定的只读包，默认入口变化不会迁移项目。遇到会话中断或合并状态不明，按[恢复表](docs/02-协作架构与恢复机制.md#从哪里继续)核实现场，保留原岗位和工作树。
-
-仅需 Codex 原生会话、Git、Python 3.9+ 和随包脚本。适用于 macOS 或 Linux。建岗、消息发送、提交、合并和发布各自按实际授权办理。公开任务记录中请勿写入凭据、会话标识、主机路径或消息回执。
+第一次试用，可以跟着[清单练习](docs/03-安装与使用指南.md)做一个小网页。你只需要会描述想要的效果，比如“勾掉一件事以后，只给我看还没做的事”。
 
 ## 安装
 
-在可写目录运行下方命令可安装 beta.8。命令会在新克隆的发布 Tag 上运行测试，确认 Skill 和构建工具与实测提交完全相同，再从该提交构建并核对包摘要，最后切换本机入口。若目标目录已存在会停止，已安装同版可直接[核验或回退](docs/agentdesk-v3.md#核验安装与回退)。
+需要一台 **Mac 或 Linux 电脑**，以及能使用本地 Skill、创建独立可见会话、跨会话发消息和管理 Git 工作树的 Codex。还需要 Git 和 Python 3.9 或更高版本。无需单独安装 AgentDesk 桌面软件或后台服务。
+
+**不熟悉命令行？** 在 Codex 中打开一个独立的空文件夹，新建会话，把下面整段发给它。这里放安装文件，稍后会另外打开你的项目。
+
+```text
+请帮我安装 AgentDesk Skill v0.3.0-beta.8。
+先检查系统、Git、Python 3.9+、已有安装和同名目录。
+遇到缺少依赖、已有安装或目录冲突，请说明情况并停止。
+不要覆盖、切换旧版本或更改系统设置。
+首次安装请按下方官方固定版本 README 的“安装”一节操作。
+https://github.com/LeviXDD/AgentDeskSkill/blob/v0.3.0-beta.8/README.md
+请在当前空文件夹按该节完整步骤克隆、测试、构建、核验并启用。
+任何一步失败就停下，告诉我原因，不跳过校验。
+完成后请核对版本、包摘要和 Codex 实际指向，并告诉我是否成功。
+不要接入、修改或迁移任何现有项目。
+```
+
+安装会下载代码、运行测试，并在你的用户目录中启用 Skill。遇到权限提示，核对来源、目标目录和操作范围再确认。测试期间可能持续几分钟只看到一串点，请等它结束。
+
+**怎样确认装好了？** Codex 应确认当前入口指向已核验的 `v0.3.0-beta.8`。如果只看到下载完成或测试通过，先[核验已有安装](docs/03-安装与使用指南.md#核验已有安装)，不用重复安装。
+
+<details>
+<summary>手动安装命令 · Manual installation for macOS and Linux</summary>
+
+在独立的可写目录中运行整段命令。已有有效的安装链接时，命令可能切换默认版本。已安装过的用户请先[核验当前入口](docs/agentdesk-v3.md#核验安装与回退)。保留旧项目锁定的包。
+
+Run the whole block in a separate writable folder. It can switch an existing valid symlink. If you have used AgentDesk before, [verify your installation first](docs/quickstart.en.md#verify-an-existing-installation). Keep packages pinned by existing projects.
 
 ```bash
 (
@@ -67,40 +91,54 @@ PY
 )
 ```
 
-仓库中的 `release-manifest.json` 保留开发身份。发布 Tag 包含封版文档和测试修正。上面的命令会在新克隆内切换到实测提交构建，再回到发布 Tag。跳过这一步会改变包摘要。安装后在目标项目的新会话中显式调用 Skill。保留旧项目依赖的只读包。
+发布标签包含测试修正。命令在标签上测试，核对代码后从实测提交构建，确保摘要与已锁定项目一致。直接复制 `skills/agentdesk` 或下载源码 ZIP 会跳过这些步骤。
+
+The tag includes test fixes. The block tests the tag, checks that the Skill and tools match the tested commit, then builds from that commit to reproduce the pinned package. Copying the source folder or downloading a ZIP skips those steps.
+
+</details>
 
 ## 快速开始
 
-**只读了解项目**
+**还没有项目？** 跟着[从空文件夹做一个待办清单](docs/03-安装与使用指南.md#准备练习项目)走一遍。教程会告诉你在哪条会话发消息、什么时候等结果、怎么看懂验收报告。
 
-> 使用 $agentdesk 检查当前仓库是否适合接入，列出建议岗位和可并行的工作。先不写文件、不创建会话。
+**已经有项目？** 在 Codex 中打开自己的项目。已有 PM 就回到原会话，首次使用请新建会话。把下面一段发进去，先看建议。
 
-**启动小范围协作**
+```text
+使用 $agentdesk，只读查看这个项目。请用通俗的话回答我。
+项目是否准备好了？有没有正在进行的工作或需要保留的旧版本？
+哪些工作可以同时做，建议开几个岗位？
+先不写文件、不创建会话、不迁移。
+```
 
-> 使用 $agentdesk，让当前会话担任 PM，创建前端和后端两个独立可见岗位。实现按状态筛选待办。允许在本项目内创建工作树、传递任务、运行测试并本地提交。独立验收后再向我确认是否合并，不推送、不发布。
+看完方案，可以停在讨论阶段。想继续时，请 PM 根据你的需求列出实际分支、可改文件、岗位和所需权限，等你确认。练习里的建仓、派单和合并指令仅适用于新建的练习项目。
 
-**按需研讨**
+## 协作流程
 
-> 使用 $agentdesk 评估方案的可行性和风险。请先列出建议的[只读咨询席位](skills/agentdesk/references/v3-consult.md)，等我确认后再开设会话。
+![你和 PM 确定目标，前端和后端并行提交，PM 独立复测，失败项退回原岗，通过后经你授权在本地合并并验证。暂停后回原 PM 核对进度。](docs/images/workflow.zh.svg)
 
-**中断后继续**
+| 你想做什么 | 可以直接发给 PM |
+| --- | --- |
+| 看进度 | `使用 $agentdesk，只读告诉我谁在做、谁已交付、哪一步需要我决定。` |
+| 追加需求 | `使用 $agentdesk，前端收到我新提的需求了。先看看和当前任务有没有冲突，不要重复派单。` |
+| 检查返工 | `使用 $agentdesk，告诉我哪里没通过、怎样复现，哪些已通过的工作可以保留。` |
+| 中断后继续 | `使用 $agentdesk，先只读核对原岗位、未提交改动和合并进度。告诉我下一步，先别重新派单。` |
 
-> 使用 $agentdesk 只读恢复现场。检查未交付、未收取、未验收和未集成的工作，列出可以安全继续的下一步。
+各岗位在各自的代码目录（Git 工作树）中工作。PM 会对照实际提交复测。**单项通过、合并完成、整个功能能用**是三件事。清单练习最后要在浏览器里操作一次，验证页面与接口能一起工作。
 
-[岗位如何执行](skills/agentdesk/references/v3-worker.md) · [PM 如何审查](skills/agentdesk/references/v3-review.md) · [如何恢复](skills/agentdesk/references/v3-recovery.md)
+## 常见问题
 
-[产品定位](docs/01-产品定位与设计原则.md) · [版本演进](docs/04-版本演进与实测结论.md) · [已知问题](docs/05-已知问题与后续方向.md) · [V2 历史文档](docs/archive/v2/README.md)
+**所有项目都要开多个岗位吗？** 改一行文字，用一条会话就够了。页面和接口可以分开做、最后需要一起验证时，更适合用 AgentDesk。
 
-## English
+**为什么还要我确认？** 创建岗位、跨会话发消息、本地提交、合并和发布各有权限范围。Codex 可能要求你在实际发送消息的会话里确认。练习只在本地进行。
 
-AgentDesk is a local Codex Skill for multi-agent development in a Git repository. Each role works in a separate visible conversation and linked worktree. The PM collects Git-backed deliveries, reviews each implementation independently, and verifies integration. Host permissions still apply.
+**装好了却没看到岗位？** 安装不会创建会话。先在项目中调用 `$agentdesk`，等环境检查通过、明确同意建岗后再查看。遇到权限或版本问题，请看[排查表](docs/03-安装与使用指南.md#遇到问题)。
 
-For v0.3.0-beta.8, use the [installation block above](#安装) on macOS or Linux with Git and Python 3.9+. The installer tests the release tag, compares the Skill and tools with the pinned source commit, builds from that commit to preserve project locks, and verifies the bundle before activation. Existing projects keep their pinned versions. To try a read-only check, open a new Codex conversation in the target repository and ask the following.
+**能省多少 Token？** 两个独立清单项目各完成 15 轮、30 张任务卡。beta.8 的三岗合计比 beta.7 低 19.04%，其中后端高 13.58%。统计含缓存，外层协调会话另计。单次对照不能预测你的费用。[查看完整数据与限制](docs/releases/v0.3.0-beta.8.md#15-轮协作对照)
 
-> Use $agentdesk to inspect this project and recommend a minimal team and parallel tasks. Do not write files or create conversations yet.
+## 文档与反馈
 
-See the [release notes](docs/releases/v0.3.0-beta.8.md) for verification data and limitations. This is a beta release.
+[完整文档](docs/README.md) · [安装与回退](docs/agentdesk-v3.md#核验安装与回退) · [恢复步骤](docs/02-协作架构与恢复机制.md#从哪里继续) · [只读研讨](skills/agentdesk/references/v3-consult.md) · [已知限制](docs/05-已知问题与后续方向.md)
 
-## License / 许可证
+欢迎[提交问题或建议](https://github.com/LeviXDD/AgentDeskSkill/issues)。请附上系统、Skill 版本、复现步骤和预期结果。任务卡和报告可能随 Git 推送，公开前请移除凭据、私人路径、会话标识和消息回执。提交改进前请在独立分支验证改动，并在 PR 中说明测试结果。
 
-本项目使用 [MIT 许可证](LICENSE) · [MIT License](LICENSE)
+[MIT 许可证](LICENSE) · [English](README.en.md)
